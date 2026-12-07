@@ -1,0 +1,15 @@
+Tor Routes includes Tor from Guardian Project's tor-android Android distribution:
+https://github.com/guardianproject/tor-android
+Tor upstream: https://gitlab.torproject.org/tpo/core/tor
+
+It also uses the tun2socks networking layer, gVisor netstack, and Go libraries.
+The exact Go module versions and checksums are in native/go.mod and native/go.sum.
+
+This application uses the IP-to-Country Database provided by WebHosting.Info
+(http://www.webhosting.info), available from http://ip-to-country.webhosting.info.
+The Tor GeoIP database is distributed via Debian's tor-geoipdb package.
+
+The separate bridge transport executable is Lyrebird from The Tor Project.
+Source, dependencies, licenses and its exact upstream revision are in transport/.
+The built-in public Snowflake bridge is from the Tor Project guide:
+https://support.torproject.org/little-t-tor/circumvention/using-bridges/

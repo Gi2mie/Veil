@@ -1,0 +1,2 @@
+Upstream Lyrebird revision 0332f937b7406783ce894a9e2d300333a82b4790.
+https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird

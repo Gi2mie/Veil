@@ -1,0 +1,11 @@
+/.build/
+/Veil-*.apk
+/Veil-*-Source.zip
+*.keystore
+*.jks
+*.p12
+*.pfx
+*Signing.password.txt
+keystore.properties
+.env
+Veil-settings.json

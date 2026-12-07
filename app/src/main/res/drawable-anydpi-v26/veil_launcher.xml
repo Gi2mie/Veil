@@ -1,0 +1,12 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/veil_icon_background" />
+    <foreground>
+        <inset android:insetLeft="11.2%" android:insetTop="24.9%"
+            android:insetRight="12.8%" android:insetBottom="21.1%">
+            <bitmap android:src="@drawable/veil_logo" android:gravity="fill" android:filter="true" />
+        </inset>
+    </foreground>
+    <monochrome>
+        <inset android:inset="24%" android:drawable="@drawable/ic_tor_tile" />
+    </monochrome>
+</adaptive-icon>

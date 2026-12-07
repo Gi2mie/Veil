@@ -1,0 +1,356 @@
+package net.torroutes;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
+import android.content.SharedPreferences;
+
+import java.net.IDN;
+import java.net.URI;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+final class Rules {
+    static final int ALL = 1;
+    static final int DOMAINS = 2;
+    static final String TOR_BROWSER = "org.torproject.torbrowser";
+    static final int PRIMARY_BRIDGES = 0;
+    static final int BACKUP_BRIDGES = 1;
+    private static final Object SETTINGS_LOCK = new Object();
+    private static final String APP_COUNTRIES = "app_exit_countries";
+    private static final String SITE_COUNTRIES = "site_exit_countries";
+    private static final Set<String> COUNTRY_CODES = new HashSet<>(Arrays.asList(Locale.getISOCountries()));
+    private static final Pattern PACKAGE = Pattern.compile("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+");
+    private static final String[] BRIDGE_TEXT_KEYS = {"custom_bridges", "backup_bridges"};
+    private static final String[] BRIDGE_SUCCESS_KEYS = {"primary_bridge_success", "backup_bridge_success"};
+
+    static final class BridgeSettings {
+        final int mode;
+        final int active;
+        final String primary;
+        final String backup;
+
+        BridgeSettings(int mode, int active, String primary, String backup) {
+            this.mode = mode;
+            this.active = active;
+            this.primary = primary;
+            this.backup = backup;
+        }
+
+        String activeBridges() {
+            return active == BACKUP_BRIDGES ? backup : primary;
+        }
+    }
+
+    static final class ExitCountries {
+        final Map<String, String> apps;
+        final Map<String, String> sites;
+
+        ExitCountries(Map<String, String> apps, Map<String, String> sites) {
+            this.apps = Collections.unmodifiableMap(new LinkedHashMap<>(apps));
+            this.sites = Collections.unmodifiableMap(new LinkedHashMap<>(sites));
+        }
+
+        String forApp(String packageName) { return apps.get(packageName); }
+
+        String forSite(String matchedDomain) { return sites.get(matchedDomain); }
+
+        String resolve(String matchedDomain, String packageName) {
+            String site = forSite(matchedDomain);
+            return site != null ? site : forApp(packageName);
+        }
+    }
+
+    private final Context context;
+    private final SharedPreferences preferences;
+
+    Rules(Context context) {
+        this.context = context;
+        preferences = context.getSharedPreferences("rules", Context.MODE_PRIVATE);
+    }
+
+    private JSONObject apps() {
+        try {
+            return new JSONObject(preferences.getString("apps", "{}"));
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    void setAppMode(String name, int mode) {
+        synchronized (SETTINGS_LOCK) {
+            JSONObject data = apps();
+            SharedPreferences.Editor edit = preferences.edit();
+            if (mode == 0) {
+                data.remove(name);
+                Map<String, String> countries = countryMap(true);
+                if (countries.remove(name) != null) edit.putString(APP_COUNTRIES, new JSONObject(countries).toString());
+            } else {
+                try {
+                    data.put(name, mode);
+                } catch (JSONException e) {
+                    throw new IllegalArgumentException(e);
+                }
+            }
+            edit.putString("apps", data.toString()).apply();
+        }
+    }
+
+    Map<String, Integer> appModes() {
+        return appModes(domains().isEmpty() ? Collections.emptySet() : browsers());
+    }
+
+    Map<String, Integer> appModes(Set<String> installedBrowsers) {
+        Map<String, Integer> modes = explicitAppModes();
+        if (!domains().isEmpty()) {
+            for (String browser : installedBrowsers) modes.putIfAbsent(browser, DOMAINS);
+        }
+        return modes;
+    }
+
+    boolean hasRouteSettings() {
+        return !domains().isEmpty() || appModes(Collections.emptySet()).containsValue(ALL);
+    }
+
+    Set<String> browsers() {
+        PackageManager manager = context.getPackageManager();
+        Set<String> browsers = new LinkedHashSet<>();
+        for (String scheme : new String[]{"https", "http"}) {
+            Intent web = new Intent(Intent.ACTION_VIEW, Uri.parse(scheme + "://torroutes.invalid"))
+                    .addCategory(Intent.CATEGORY_BROWSABLE);
+            int flags = PackageManager.MATCH_DEFAULT_ONLY | PackageManager.GET_RESOLVED_FILTER
+                    | PackageManager.MATCH_ALL;
+            for (ResolveInfo activity : manager.queryIntentActivities(web, flags)) {
+                if (activity.filter == null || activity.filter.countDataAuthorities() == 0) {
+                    addBrowser(browsers, activity.activityInfo.packageName);
+                }
+            }
+        }
+        Intent browser = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER);
+        for (ResolveInfo activity : manager.queryIntentActivities(browser, 0)) {
+            addBrowser(browsers, activity.activityInfo.packageName);
+        }
+        Intent customTabs = new Intent("android.support.customtabs.action.CustomTabsService");
+        for (ResolveInfo service : manager.queryIntentServices(customTabs, 0)) {
+            addBrowser(browsers, service.serviceInfo.packageName);
+        }
+        return browsers;
+    }
+
+    private void addBrowser(Set<String> browsers, String name) {
+        if (!isExcluded(name) && !name.equals("android") && !name.equals("com.android.intentresolver")) {
+            browsers.add(name);
+        }
+    }
+
+    static boolean isExcluded(String name) {
+        return name.equals("net.torroutes") || name.equals("net.torroutes.app") || name.equals("net.torroutes.app.test") ||
+                name.equals(TOR_BROWSER) || name.startsWith(TOR_BROWSER + "_") ||
+                name.equals(ExternalTor.ORBOT_PACKAGE);
+    }
+
+    SettingsBackup snapshot() {
+        synchronized (SETTINGS_LOCK) {
+            return new SettingsBackup(explicitAppModes(), domains(), bridgeSettings(), autoBrowser(), exitCountries());
+        }
+    }
+
+    private Map<String, Integer> explicitAppModes() {
+        Map<String, Integer> modes = new LinkedHashMap<>();
+        JSONObject data = apps();
+        data.keys().forEachRemaining(name -> {
+            int mode = data.optInt(name);
+            if ((mode == ALL || mode == DOMAINS) && !isExcluded(name)) modes.put(name, mode);
+        });
+        return modes;
+    }
+
+    void restore(SettingsBackup backup) throws JSONException {
+        JSONObject appData = new JSONObject();
+        for (Map.Entry<String, Integer> rule : backup.apps.entrySet()) appData.put(rule.getKey(), rule.getValue());
+        synchronized (SETTINGS_LOCK) {
+            SharedPreferences.Editor edit = preferences.edit().putString("apps", appData.toString())
+                    .putStringSet("domains", new TreeSet<>(backup.sites))
+                    .putString(APP_COUNTRIES, new JSONObject(backup.exitCountries.apps).toString())
+                    .putString(SITE_COUNTRIES, new JSONObject(backup.exitCountries.sites).toString())
+                    .putBoolean("auto_browser", backup.autoBrowser);
+            if (!writeBridges(edit, backup.bridges).commit()) {
+                throw new JSONException("Android не сохранил настройки");
+            }
+        }
+    }
+
+    static boolean ownsApp(String scope, String packageName) {
+        return scope.equals(packageName) || ("+" + scope + "+").contains("+" + packageName + "+");
+    }
+
+    static boolean matchesDomain(String domain, String host) {
+        return host.equals(domain) || host.endsWith("." + domain);
+    }
+
+    static boolean validPackageName(String name) {
+        return name != null && name.length() <= 255 && PACKAGE.matcher(name).matches();
+    }
+
+    static String countryCode(String value) {
+        if (value == null) return null;
+        String code = value.trim().toUpperCase(Locale.ROOT);
+        return COUNTRY_CODES.contains(code) ? code : null;
+    }
+
+    private Map<String, String> countryMap(boolean app) {
+        Map<String, String> values = new LinkedHashMap<>();
+        try {
+            JSONObject json = new JSONObject(preferences.getString(app ? APP_COUNTRIES : SITE_COUNTRIES, "{}"));
+            json.keys().forEachRemaining(key -> {
+                String code = countryCode(json.optString(key, null));
+                if (code != null) values.put(key, code);
+            });
+        } catch (JSONException | ClassCastException ignored) {
+            return values;
+        }
+        return values;
+    }
+
+    ExitCountries exitCountries() {
+        synchronized (SETTINGS_LOCK) {
+            return new ExitCountries(countryMap(true), countryMap(false));
+        }
+    }
+
+    String exitCountry(String key, boolean app) {
+        return key == null ? null : countryMap(app).get(key);
+    }
+
+    String resolveExitCountry(String matchedSite, String packageName) {
+        return exitCountries().resolve(matchedSite, packageName);
+    }
+
+    void setExitCountry(String key, boolean app, String value) {
+        String code = countryCode(value);
+        if (value != null && code == null) throw new IllegalArgumentException("Неизвестная страна выхода");
+        synchronized (SETTINGS_LOCK) {
+            Map<String, String> countries = countryMap(app);
+            if (code == null) {
+                countries.remove(key);
+            } else {
+                boolean eligible = app ? validPackageName(key) && !isExcluded(key)
+                        : key != null && domains().contains(key) && !key.endsWith(".onion");
+                if (!eligible) throw new IllegalArgumentException("Сначала добавь правило для Tor");
+                countries.put(key, code);
+            }
+            preferences.edit().putString(app ? APP_COUNTRIES : SITE_COUNTRIES, new JSONObject(countries).toString()).apply();
+        }
+    }
+
+    int bridgeMode() {
+        int mode = preferences.getInt("bridge_mode", BridgeProfile.AUTO);
+        return mode >= BridgeProfile.AUTO && mode <= BridgeProfile.ORBOT ? mode : BridgeProfile.AUTO;
+    }
+
+    BridgeSettings bridgeSettings() {
+        synchronized (SETTINGS_LOCK) {
+            int active = preferences.getInt("active_bridge_profile", PRIMARY_BRIDGES);
+            return new BridgeSettings(bridgeMode(), active == BACKUP_BRIDGES ? BACKUP_BRIDGES : PRIMARY_BRIDGES,
+                    bridgeText(PRIMARY_BRIDGES), bridgeText(BACKUP_BRIDGES));
+        }
+    }
+
+    void setBridgeSettings(BridgeSettings bridges, boolean autoBrowser) {
+        synchronized (SETTINGS_LOCK) {
+            writeBridges(preferences.edit().putBoolean("auto_browser", autoBrowser), bridges).apply();
+        }
+    }
+
+    private SharedPreferences.Editor writeBridges(SharedPreferences.Editor edit, BridgeSettings bridges) {
+        edit.putInt("bridge_mode", bridges.mode).putInt("active_bridge_profile", bridges.active)
+                .putString(BRIDGE_TEXT_KEYS[PRIMARY_BRIDGES], bridges.primary)
+                .putString(BRIDGE_TEXT_KEYS[BACKUP_BRIDGES], bridges.backup);
+        if (!bridgeText(PRIMARY_BRIDGES).equals(bridges.primary)) edit.remove(BRIDGE_SUCCESS_KEYS[PRIMARY_BRIDGES]);
+        if (!bridgeText(BACKUP_BRIDGES).equals(bridges.backup)) edit.remove(BRIDGE_SUCCESS_KEYS[BACKUP_BRIDGES]);
+        return edit;
+    }
+
+    private String bridgeText(int profile) {
+        return preferences.getString(BRIDGE_TEXT_KEYS[profile], "");
+    }
+
+    long lastBridgeSuccess(int profile) {
+        return preferences.getLong(BRIDGE_SUCCESS_KEYS[profile], 0);
+    }
+
+    void recordBridgeSuccess(BridgeSettings attempted) {
+        synchronized (SETTINGS_LOCK) {
+            if (bridgeText(attempted.active).equals(attempted.activeBridges())) {
+                preferences.edit().putLong(BRIDGE_SUCCESS_KEYS[attempted.active], System.currentTimeMillis()).apply();
+            }
+        }
+    }
+
+    TreeSet<String> domains() {
+        return new TreeSet<>(preferences.getStringSet("domains", new TreeSet<>()));
+    }
+
+    void setDomains(TreeSet<String> domains) {
+        synchronized (SETTINGS_LOCK) {
+            Map<String, String> countries = countryMap(false);
+            countries.keySet().retainAll(domains);
+            preferences.edit().putStringSet("domains", new TreeSet<>(domains))
+                    .putString(SITE_COUNTRIES, new JSONObject(countries).toString()).apply();
+        }
+    }
+
+    boolean autoBrowser() {
+        return preferences.getBoolean("auto_browser", false);
+    }
+
+    static String matchingDomain(Set<String> domains, String host) {
+        String suffix = host;
+        while (!suffix.isEmpty()) {
+            if (domains.contains(suffix)) return suffix;
+            int firstDot = suffix.indexOf('.');
+            if (firstDot == -1) break;
+            suffix = suffix.substring(firstDot + 1);
+        }
+        return null;
+    }
+
+    static String parseDomain(String input) {
+        try {
+            String text = input.trim();
+            URI uri = URI.create(text.contains("://") ? text : "https://" + text);
+            if (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme())) return null;
+            String host = uri.getRawAuthority();
+            if (host == null || host.contains("@") || host.contains("[") || host.contains("%")) return null;
+            int portSeparator = host.indexOf(':');
+            if (portSeparator >= 0) {
+                String port = host.substring(portSeparator + 1);
+                if (!port.matches("[0-9]{1,5}")) return null;
+                int number = Integer.parseInt(port);
+                if (number < 1 || number > 65535) return null;
+                host = host.substring(0, portSeparator);
+            }
+            host = host.replaceFirst("\\.$", "");
+            host = IDN.toASCII(host, IDN.USE_STD3_ASCII_RULES).toLowerCase(java.util.Locale.ROOT);
+            if (host.length() > 253 || host.indexOf('.') < 1 ||
+                    !host.matches("[a-z0-9-]+(?:\\.[a-z0-9-]+)+") ||
+                    host.matches("[0-9.]+")) return null;
+            return host;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+}
