@@ -9,15 +9,16 @@ platform=${ANDROID_PLATFORM_JAR:-"$android_sdk/platforms/android-35/android.jar"
 go_cmd=${TORROUTES_GO:-go}
 ndk=${ANDROID_NDK_ROOT:-"$android_sdk/ndk/28.2.13676358"}
 llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-output=${1:-"$project/Veil-1.2.1.apk"}
+output=${1:-"$project/Veil-1.2.2.apk"}
 tor_version=0.4.9.17.1
 geo_version=0.4.9.16-1
 work="$build/work"
+abis=(arm64-v8a armeabi-v7a x86_64)
 
 mkdir -p "$build/cache" "$work" "$(dirname "$output")"
 rm -rf "$work"
 mkdir -p "$work/gen" "$work/classes" "$work/dex" "$work/package/assets/notices"
-for abi in arm64-v8a x86_64; do mkdir -p "$work/package/lib/$abi"; done
+for abi in "${abis[@]}"; do mkdir -p "$work/package/lib/$abi"; done
 
 download() {
     local url=$1 path=$2 hash=$3
@@ -41,48 +42,60 @@ if [[ -n "$previous" ]]; then
     unzip -p "$previous" assets/notices/lyrebird-dependencies.txt \
         > "$work/package/assets/notices/lyrebird-dependencies.txt"
 else
-    aar="$build/cache/tor-android-$tor_version.aar"
     geo="$build/cache/tor-geoipdb_$geo_version.deb"
-    download "https://raw.githubusercontent.com/guardianproject/gpmaven/master/info/guardianproject/tor-android/$tor_version/tor-android-$tor_version.aar" \
-        "$aar" 74d007c4ed6b5ff4fdadf3e2c3113fe7d7b4026717e633230cd8936a141a9ac3
     download "https://deb.debian.org/debian/pool/main/t/tor/tor-geoipdb_${geo_version}_all.deb" \
         "$geo" 5f391e15eab804cd7810853d70bdc8415601dc14ee30ba8e2eaea7052a71f390
-    for abi in arm64-v8a x86_64; do
-        unzip -p "$aar" "jni/$abi/libtor.so" > "$work/package/lib/$abi/libtor.so"
-    done
     dpkg-deb -x "$geo" "$work/geo"
     cp "$work/geo/usr/share/tor/geoip" "$work/geo/usr/share/tor/geoip6" "$work/package/assets/"
 fi
+# The previous APK only supplies the 64-bit Tor binaries.
+aar="$build/cache/tor-android-$tor_version.aar"
+download "https://raw.githubusercontent.com/guardianproject/gpmaven/master/info/guardianproject/tor-android/$tor_version/tor-android-$tor_version.aar" \
+    "$aar" 74d007c4ed6b5ff4fdadf3e2c3113fe7d7b4026717e633230cd8936a141a9ac3
+for abi in "${abis[@]}"; do
+    target="$work/package/lib/$abi/libtor.so"
+    if [[ ! -s "$target" ]]; then
+        unzip -p "$aar" "jni/$abi/libtor.so" > "$target"
+    fi
+done
 cp "$project"/licenses/*.txt "$work/package/assets/notices/"
 
 (
     cd "$project/native"
     CGO_ENABLED=0 GOOS=android GOARCH=arm64 "$go_cmd" build -buildvcs=false -buildmode=pie -trimpath \
         -ldflags '-s -w' -o "$work/package/lib/arm64-v8a/libpacket.so" .
+    CGO_ENABLED=1 GOOS=android GOARCH=arm GOARM=7 CC="$llvm/armv7a-linux-androideabi29-clang" \
+        "$go_cmd" build -buildvcs=false -buildmode=pie -trimpath \
+        -ldflags '-s -w' -o "$work/package/lib/armeabi-v7a/libpacket.so" .
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$go_cmd" build -buildvcs=false -buildmode=pie -trimpath \
-        -ldflags '-s -w -I /system/bin/linker64' -o "$work/package/lib/x86_64/libpacket.so" .
+        -ldflags '-s -w -I /system/bin/linker64 -R 16384' -o "$work/package/lib/x86_64/libpacket.so" .
+)
+
+(
+    cd "$project/transport"
+    build_lyrebird() {
+        local architecture=$1 compiler=$2 abi=$3
+        # anet uses the Go IPv6 zone cache when Android restricts interface enumeration.
+        CGO_ENABLED=1 GOOS=android GOARCH="$architecture" CC="$llvm/$compiler" \
+            "$go_cmd" build -mod=vendor -buildvcs=false -buildmode=pie -trimpath \
+            -ldflags '-s -w -checklinkname=0 -X main.lyrebirdVersion=0332f937b740 -extldflags=-Wl,-z,max-page-size=16384' \
+            -o "$work/package/lib/$abi/liblyrebird.so" ./cmd/lyrebird
+    }
+
+    GOARM=7 build_lyrebird arm armv7a-linux-androideabi29-clang armeabi-v7a &
+    armv7_pid=$!
+    if [[ -z "$previous" ]]; then
+        build_lyrebird arm64 aarch64-linux-android29-clang arm64-v8a &
+        arm64_pid=$!
+        build_lyrebird amd64 x86_64-linux-android29-clang x86_64 &
+        x86_pid=$!
+        wait "$arm64_pid"
+        wait "$x86_pid"
+    fi
+    wait "$armv7_pid"
 )
 
 if [[ -z "$previous" ]]; then
-    (
-        cd "$project/transport"
-        build_lyrebird() {
-            local architecture=$1 compiler=$2 abi=$3
-            # anet uses the Go IPv6 zone cache when Android restricts interface enumeration.
-            CGO_ENABLED=1 GOOS=android GOARCH="$architecture" CC="$llvm/$compiler" \
-                "$go_cmd" build -mod=vendor -buildvcs=false -buildmode=pie -trimpath \
-                -ldflags '-s -w -checklinkname=0 -X main.lyrebirdVersion=0332f937b740 -extldflags=-Wl,-z,max-page-size=16384' \
-                -o "$work/package/lib/$abi/liblyrebird.so" ./cmd/lyrebird
-        }
-
-        build_lyrebird arm64 aarch64-linux-android29-clang arm64-v8a &
-        arm_pid=$!
-        build_lyrebird amd64 x86_64-linux-android29-clang x86_64 &
-        x86_pid=$!
-        wait "$arm_pid"
-        wait "$x86_pid"
-    )
-
     (
         cd "$project/transport/vendor"
         find . -type f \( -name LICENSE -o -name LICENSE.txt -o -name LICENSE.md -o -name COPYING -o -name NOTICE \) \

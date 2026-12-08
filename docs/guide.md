@@ -1,8 +1,8 @@
 # Veil - Connect on your terms
 
-Veil – приложение для Android 10 и новее. APK содержит сборки для ARM64 и x86‑64. Root, ноутбук и отдельный сервер не нужны.
+Veil – приложение для Android 10 и новее. Начиная с версии 1.2.2 APK включает ARMv7, ARM64 и x86-64. Root, ноутбук и отдельный сервер не нужны.
 
-Сборка `Veil 1.2.1 Test` обновляет `Veil 1.2 Test` с той же подписью и сохраняет настройки. Правила можно перенести через «Сохранить копию» и «Загрузить копию». Для обновления поверх 0.6 нужен её ключ подписи.
+Сборка `Veil 1.2.2 Test` обновляет `Veil 1.2.1 Test` с той же подписью и сохраняет настройки. Правила можно перенести через «Сохранить копию» и «Загрузить копию». Для обновления поверх 0.6 нужен её ключ подписи.
 
 ## Как пользоваться
 
@@ -85,20 +85,22 @@ Tor переносит TCP. В выбранных приложениях обы�
 На Linux нужны Android SDK Platform 35, Android Build Tools 35.0.0, Android NDK r28c, JDK 17+, Go 1.26.10, Bash, curl, unzip, zip, dpkg-deb и sha256sum. Каталог SDK задаётся переменной `ANDROID_SDK_ROOT`. Если NDK расположен отдельно, укажи его каталог в `ANDROID_NDK_ROOT`. Скрипт загружает закреплённые версии Tor Android и GeoIP и проверяет SHA‑256. Каталог `transport/` содержит исходники и зависимости встроенного Lyrebird.
 
 ```bash
-./tools/build.sh /полный/путь/Veil-1.2.1.apk
+./tools/build.sh /полный/путь/Veil-1.2.2.apk
 cd native
 go test ./...
 ```
 
 При самостоятельной сборке скрипт по умолчанию создаёт локальный тестовый ключ. Для подписи существующим ключом укажи `TORROUTES_KEYSTORE` и путь к файлу пароля в `TORROUTES_PASSWORD_FILE`. Android принимает обновления приложения с прежней подписью. Используемые версии сторонних компонентов и их лицензии указаны в `native/go.mod` и `licenses/`.
 
-Скрипт `tools/build-windows.ps1` компилирует Java и ресурсы из этих исходников и берёт нативные исполняемые файлы и геобазы из проверенного APK 0.6. Для него нужны JDK 17+, Android Build Tools 35.0.0 и Android Platform 35.
+Скрипт `tools/build-windows.ps1` компилирует Java, ресурсы, сетевой компонент для ARMv7 и x86-64 и Lyrebird для ARMv7. Из базового APK он берёт остальные нативные исполняемые файлы, геобазы и уведомления о лицензиях. В качестве базы подойдёт оригинальный TorRoutes 0.6 или официальный Veil 1.2.1 Test. Для сборки нужны JDK 17+, Android Build Tools 35.0.0, Android Platform 35, Android NDK r28c и Go 1.26.10. Бинарный файл Tor для ARMv7 берётся из [Tor Android 0.4.9.17.1](https://raw.githubusercontent.com/guardianproject/gpmaven/master/info/guardianproject/tor-android/0.4.9.17.1/tor-android-0.4.9.17.1.aar). Скрипт проверяет SHA-256 базы и AAR.
 
 ```powershell
-.\tools\build-windows.ps1 -BaselineApk C:\build\TorRoutes-0.6.apk `
+.\tools\build-windows.ps1 -BaselineApk C:\build\Veil-1.2.1-Test.apk `
     -JavaBin C:\jdk\bin -BuildTools C:\Android\build-tools\35.0.0 `
     -AndroidJar C:\Android\platforms\android-35\android.jar `
-    -Output C:\build\Veil-1.2.1-Test.apk -SideBySide
+    -AndroidNdk C:\Android\ndk\28.2.13676358 -GoExe C:\Go\bin\go.exe `
+    -TorAar C:\build\tor-android-0.4.9.17.1.aar `
+    -Output C:\build\Veil-1.2.2-Test.apk -SideBySide
 ```
 
 Для обновления установленной тестовой версии увеличь `android:versionCode`, сохрани `-SideBySide` для пакета `net.torroutes.app.test` и передай прежний ключ `androiddebugkey`. Добавь к команде `-Keystore C:\private\Veil-Test-Signing.p12 -KeystorePasswordFile C:\private\Veil-Test-Signing.password.txt`.
