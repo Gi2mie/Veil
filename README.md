@@ -59,5 +59,4 @@ Veil использует Tor Android, Lyrebird, tun2socks и gVisor. Уведо
 
 О проблемах с приложением можно сообщить в **Issues**. Укажи версию Veil и Android, режим подключения и шаги воспроизведения. Если прикладываешь логи или скриншоты, убери адреса приватных мостов и личные данные.
 
-- [Канал Veil в Telegram](https://t.me/GimmieFiljy)
 - [Соцсети автора](https://gi2mie.github.io/Gi2Link)
