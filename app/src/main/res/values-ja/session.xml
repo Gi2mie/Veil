@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_check">接続テスト</string>
+    <string name="retry_tor">Tor を再接続</string>
+    <string name="restart_vpn">VPN を再起動</string>
+    <string name="capture_failure">VPN エラー</string>
+    <string name="apply_rules">VPN ルールを適用</string>
+    <string name="apply_now">適用</string>
+    <string name="applying">適用中…</string>
+    <string name="pending_hint">新しいルールには VPN の再接続が必要です。</string>
+    <string name="keep_rule">ルールを追加するか、VPN を切断してください。以前のルールが有効です。</string>
+    <string name="apply_failed">VPN を再接続できません。以前のルールが有効です。</string>
+    <string name="find_site">サイトを検索</string>
+    <string name="find_route">サイト、アプリ、IP</string>
+    <string name="no_matches">一致する項目はありません</string>
+    <string name="batch_hint">1 行に 1 件ずつ入力してください。既存のルールは保持されます。</string>
+    <string name="batch_too_long">リストを分割してください。</string>
+    <string name="invalid_line">%1$d 行目のアドレスを確認してください。</string>
+    <string name="batch_added">追加したルール · %1$d</string>
+    <string name="filter_all">すべて</string>
+    <string name="clear_routes">経路履歴を消去</string>
+    <string name="clear_hint">最近の記録が削除されます。新しい接続は引き続き表示されます。</string>
+    <string name="route_details">接続の詳細</string>
+    <string name="more_sites">さらに表示</string>
+</resources>

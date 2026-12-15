@@ -1,0 +1,8 @@
+<resources>
+    <string name="sheet_country_order">Countries with lower TCP latency first</string>
+    <string name="sheet_latency_value">%1$d ms</string>
+    <string name="sheet_check_passed">Check passed</string>
+    <string name="sheet_check_incomplete">Check incomplete</string>
+    <string name="sheet_step_queued">Waiting</string>
+    <string name="sheet_test_request">Test request</string>
+</resources>

@@ -1,0 +1,7 @@
+<resources>
+    <string name="rule_edit_short">Изменить</string>
+    <string name="rule_delete_short">Удалить</string>
+    <string name="rule_country_short">Страна</string>
+    <string name="rule_rotate_short">Обновить</string>
+    <string name="rule_open_short">Открыть</string>
+</resources>

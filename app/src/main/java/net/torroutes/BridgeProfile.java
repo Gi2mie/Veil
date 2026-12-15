@@ -55,6 +55,16 @@ final class BridgeProfile {
         return new BridgeProfile("Snowflake", "-snow", Collections.singletonList(SNOWFLAKE_LINE));
     }
 
+    BridgeProfile forLatencySurvey() {
+        return new BridgeProfile(label, directorySuffix + "-ping", lines);
+    }
+
+    static BridgeProfile singleCheck(String line) {
+        List<String> parsed = parse(line);
+        if (parsed.size() != 1) throw new IllegalArgumentException("Expected one bridge");
+        return new BridgeProfile("проверка моста", "-probe", parsed);
+    }
+
     static BridgeProfile custom(String input) {
         return custom(input, false);
     }

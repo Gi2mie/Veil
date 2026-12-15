@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_fallback">自动切换到备用网桥</string>
+    <string name="fallback_hint">优先使用主要网桥。Tor 停止或 90 秒内未能连接时尝试另一组。请填写两组网桥。</string>
+    <string name="duplicate_profiles">两组网桥不能完全相同。</string>
+    <string name="retry_in">%1$d 秒后重试 Tor</string>
+    <string name="encrypt_copy">使用密码加密</string>
+    <string name="include_profiles">包括连接方式和两组网桥</string>
+    <string name="copy_password">备份密码</string>
+    <string name="repeat_password">再次输入密码</string>
+    <string name="password_hint">至少 10 个字符。请单独保存密码，Veil 无法找回密码。</string>
+    <string name="plain_hint">JSON 会明文保存应用、网站和出口国家，不含网桥。</string>
+    <string name="password_short">请输入至少 10 个字符。</string>
+    <string name="password_mismatch">两次输入的密码不一致。</string>
+    <string name="copy_busy">处理中…</string>
+    <string name="unlock_copy">解密</string>
+    <string name="unlock_hint">输入保存此备份时设置的密码。</string>
+    <string name="unlock_failed">密码错误或文件已损坏。设置未更改。</string>
+    <string name="preserve_profiles">保留当前连接方式和网桥。</string>
+    <string name="replace_profiles">将替换连接方式和两组网桥，并关闭自动切换。</string>
+    <string name="test_again">重试</string>
+    <string name="failure_refused">连接被拒绝</string>
+    <string name="failure_unreachable">目标不可达</string>
+    <string name="failure_denied">连接不被允许</string>
+    <string name="failure_country">出口国家不可用</string>
+    <string name="failure_orbot">Orbot 不可用</string>
+    <string name="failure_busy">达到连接上限</string>
+    <string name="hint_timeout">请稍后重试。若只有此网站超时，请更换出口并刷新页面。</string>
+    <string name="hint_refused">目标拒绝连接。请检查地址和端口或稍后重试。</string>
+    <string name="hint_unreachable">请检查地址。如果其他网站可以访问，请尝试新的 Tor 出口。</string>
+    <string name="hint_denied">请求的连接不被允许。请检查目标和端口。</string>
+    <string name="hint_country">未能确认所选国家的出口。请稍后重试或在规则中更换国家。</string>
+    <string name="hint_orbot">启动 Orbot 并等待连接，再回到 Veil 检查。</string>
+    <string name="hint_busy">请等待现有连接完成后重试。</string>
+    <string name="hint_tor">请等待 Tor 连接。如果持续重试，请在设置中检查网桥和连接方式。</string>
+    <string name="hint_network">请检查 Wi-Fi 或移动数据。网络恢复后 Veil 将重新连接。</string>
+    <string name="hint_vpn">在主页启动 VPN 并允许 Android 请求。若流量处理已停止，请重启 VPN。</string>
+    <string name="hint_other">请重新检查连接。若多个网站均无法访问，请在主页重新连接 Tor。</string>
+</resources>

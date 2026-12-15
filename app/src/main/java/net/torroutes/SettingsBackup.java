@@ -18,8 +18,9 @@ import java.util.Set;
 import java.util.TreeSet;
 
 final class SettingsBackup {
-    private static final int FORMAT = 1;
-    private static final int MAX_BYTES = 512 * 1024;
+    private static final int FULL = 1;
+    private static final int RULES_ONLY = 2;
+    static final int MAX_BYTES = 512 * 1024;
 
     final Map<String, Integer> apps;
     final Set<String> sites;
@@ -36,17 +37,19 @@ final class SettingsBackup {
         this.exitCountries = exitCountries;
     }
 
-    byte[] encode() throws JSONException {
+    byte[] encode(boolean includeBridges) throws JSONException {
         JSONObject data = new JSONObject();
-        data.put("format", FORMAT);
+        data.put("format", includeBridges ? FULL : RULES_ONLY);
         data.put("apps", new JSONObject(apps));
         data.put("sites", new JSONArray(sites));
-        data.put("method", bridges.mode);
-        // The legacy field keeps the selected bridge list available to earlier releases.
-        data.put("bridges", bridges.activeBridges());
-        data.put("bridgeProfiles", new JSONObject().put("active", bridges.active)
-                .put("primary", bridges.primary).put("backup", bridges.backup));
-        data.put("autoBrowser", autoBrowser);
+        if (includeBridges) {
+            if (bridges == null) throw new JSONException("No connection settings");
+            data.put("method", bridges.mode);
+            data.put("bridges", bridges.activeBridges());
+            data.put("bridgeProfiles", new JSONObject().put("active", bridges.active)
+                    .put("primary", bridges.primary).put("backup", bridges.backup));
+            data.put("autoBrowser", autoBrowser);
+        }
         data.put("appExitCountries", new JSONObject(exitCountries.apps));
         data.put("siteExitCountries", new JSONObject(exitCountries.sites));
         byte[] encoded = (data.toString(2) + "\n").getBytes(StandardCharsets.UTF_8);
@@ -54,22 +57,28 @@ final class SettingsBackup {
         return encoded;
     }
 
-    static SettingsBackup read(InputStream input) throws IOException, JSONException {
+    static byte[] readFile(InputStream input) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         byte[] buffer = new byte[4096];
         for (int count; (count = input.read(buffer)) != -1;) {
-            if (bytes.size() + count > MAX_BYTES) throw new IOException("Файл настроек слишком большой");
+            if (bytes.size() + count > MAX_BYTES + BackupFile.OVERHEAD) throw new IOException("Файл настроек слишком большой");
             bytes.write(buffer, 0, count);
         }
+        return bytes.toByteArray();
+    }
+
+    static SettingsBackup parse(byte[] bytes) throws IOException, JSONException {
+        if (bytes.length > MAX_BYTES) throw new IOException("Файл настроек слишком большой");
         String text = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
+                .decode(ByteBuffer.wrap(bytes)).toString();
         return decode(text);
     }
 
     static SettingsBackup decode(String text) throws JSONException {
         JSONObject data = new JSONObject(text);
-        if (readInteger(data, "format") != FORMAT) throw new JSONException("Формат настроек не поддерживается");
+        int format = readInteger(data, "format");
+        if (format != FULL && format != RULES_ONLY) throw new JSONException("Формат настроек не поддерживается");
 
         JSONObject appRules = data.getJSONObject("apps");
         Map<String, Integer> apps = new LinkedHashMap<>();
@@ -94,6 +103,11 @@ final class SettingsBackup {
             if (domain == null) throw new JSONException("В файле есть некорректный домен");
             sites.add(domain);
         }
+
+        Rules.ExitCountries countries = new Rules.ExitCountries(
+                readCountries(data, "appExitCountries", sites, true),
+                readCountries(data, "siteExitCountries", sites, false));
+        if (format == RULES_ONLY) return new SettingsBackup(apps, sites, null, false, countries);
 
         int method = readInteger(data, "method");
         if (method < BridgeProfile.AUTO || method > BridgeProfile.ORBOT) {
@@ -122,9 +136,7 @@ final class SettingsBackup {
         Object auto = data.get("autoBrowser");
         if (!(auto instanceof Boolean)) throw new JSONException("Проверь параметр запуска Tor Browser");
 
-        Rules.ExitCountries countries = new Rules.ExitCountries(
-                readCountries(data, "appExitCountries", sites, true),
-                readCountries(data, "siteExitCountries", sites, false));
+        // Consent to switching profiles is local to this device and is never imported.
         return new SettingsBackup(apps, sites, new Rules.BridgeSettings(method, active, primary, backup), (Boolean) auto, countries);
     }
 

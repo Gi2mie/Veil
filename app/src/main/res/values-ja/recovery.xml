@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_fallback">予備ブリッジに自動で切り替える</string>
+    <string name="fallback_hint">最初にメインを使います。Tor が停止するか 90 秒以内に接続できない場合、もう一方を試します。両方のリストが必要です。</string>
+    <string name="duplicate_profiles">異なるブリッジを指定してください。</string>
+    <string name="retry_in">%1$d 秒後に Tor を再試行</string>
+    <string name="encrypt_copy">パスワードで暗号化</string>
+    <string name="include_profiles">接続方法と両方のブリッジリストを含める</string>
+    <string name="copy_password">バックアップのパスワード</string>
+    <string name="repeat_password">パスワードを再入力</string>
+    <string name="password_hint">10 文字以上にしてください。パスワードは別に保管してください。Veil では復元できません。</string>
+    <string name="plain_hint">JSON にはアプリ、サイトと出口の国が平文で保存されます。ブリッジは含みません。</string>
+    <string name="password_short">10 文字以上入力してください。</string>
+    <string name="password_mismatch">パスワードが一致しません。</string>
+    <string name="copy_busy">処理中…</string>
+    <string name="unlock_copy">復号</string>
+    <string name="unlock_hint">保存時に設定したパスワードを入力してください。</string>
+    <string name="unlock_failed">パスワードが違うかファイルが壊れています。設定は変更されませんでした。</string>
+    <string name="preserve_profiles">接続方法とブリッジは変更されません。</string>
+    <string name="replace_profiles">接続方法と両方のブリッジ設定を置き換えます。自動切り替えはオフになります。</string>
+    <string name="test_again">再試行</string>
+    <string name="failure_refused">接続が拒否されました</string>
+    <string name="failure_unreachable">接続先に到達できません</string>
+    <string name="failure_denied">接続が許可されていません</string>
+    <string name="failure_country">出口の国を確認できません</string>
+    <string name="failure_orbot">Orbot を利用できません</string>
+    <string name="failure_busy">接続数の上限</string>
+    <string name="hint_timeout">少し待って再試行してください。このサイトだけ遅い場合は出口を変更して再読み込みしてください。</string>
+    <string name="hint_refused">接続先が拒否しました。アドレスとポートを確認するか、後で再試行してください。</string>
+    <string name="hint_unreachable">アドレスを確認してください。他のサイトが開く場合は Tor の出口を変更してください。</string>
+    <string name="hint_denied">接続は許可されていません。接続先とポートを確認してください。</string>
+    <string name="hint_country">指定した国の出口を確認できません。後で試すか、ルールで別の国を選択してください。</string>
+    <string name="hint_orbot">Orbot を起動し、接続後に Veil でもう一度確認してください。</string>
+    <string name="hint_busy">現在の接続が完了するまで待ってから再試行してください。</string>
+    <string name="hint_tor">Tor の接続を待ってください。再試行が続く場合は設定でブリッジと接続方法を確認してください。</string>
+    <string name="hint_network">Wi-Fi またはモバイル通信を確認してください。利用可能になると Veil が再接続します。</string>
+    <string name="hint_vpn">ホームで VPN を開始し Android の要求を許可してください。処理が停止した場合は VPN を再起動してください。</string>
+    <string name="hint_other">接続を再確認してください。複数のサイトに接続できない場合はホームで Tor を再接続してください。</string>
+</resources>

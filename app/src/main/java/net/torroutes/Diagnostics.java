@@ -30,6 +30,7 @@ final class Diagnostics {
     // Callers pass fixed event labels or application-generated status. Never pass raw Tor,
     // relay, network or exception messages as those can contain bridge and destination details.
     static synchronized void event(String component, String message) {
+        if (Traffic.privateMode) return;
         String entry = component + " · " + message;
         long now = SystemClock.elapsedRealtime();
         Long previous = lastSeen.get(entry);
@@ -50,7 +51,7 @@ final class Diagnostics {
         return String.join("\n", events);
     }
 
-    private static synchronized void clear() {
+    static synchronized void clear() {
         events.clear();
         lastSeen.clear();
         revision++;
@@ -58,12 +59,14 @@ final class Diagnostics {
 
     static void show(Activity activity) {
         TextView lines = new TextView(activity);
+        lines.setHorizontalScrollBarEnabled(false);
         lines.setTextSize(13);
         lines.setTypeface(Typeface.MONOSPACE);
         lines.setTextIsSelectable(true);
         int padding = Math.round(18 * activity.getResources().getDisplayMetrics().density);
         lines.setPadding(padding, padding, padding, padding);
         ScrollView scroll = new ScrollView(activity);
+        scroll.setHorizontalScrollBarEnabled(false);
         scroll.setFillViewport(true);
         scroll.addView(lines);
         AlertDialog dialog = new AlertDialog.Builder(activity)

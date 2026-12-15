@@ -28,6 +28,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -87,6 +89,8 @@ final class TorEngine implements Closeable {
         private String country;
         private String ip;
         private String message;
+        private long latency;
+        private long measuredAt;
 
         Target(String host, RouteReport report, boolean accepted) {
             this.host = host;
@@ -100,12 +104,24 @@ final class TorEngine implements Closeable {
             this.message = message;
             if (accepted) report.show(country, ip, message);
             observed.countDown();
+            recordLatency();
         }
 
         synchronized void accept() {
             if (accepted) return;
             accepted = true;
             if (observed.getCount() == 0) report.show(country, ip, message);
+            recordLatency();
+        }
+
+        synchronized void connected(long started) {
+            measuredAt = SystemClock.elapsedRealtime();
+            latency = Math.max(1, measuredAt - started);
+            recordLatency();
+        }
+
+        private void recordLatency() {
+            if (accepted && latency > 0 && country != null) ExitLatency.record(country, latency, measuredAt);
         }
 
         String awaitCountry() throws InterruptedException {
@@ -150,6 +166,7 @@ final class TorEngine implements Closeable {
     private final String exitCountry;
     private final String directorySuffix;
     private final File runtime;
+    private final File probeRoot;
     private final File socksFile;
     private final File controlFile;
     private final File cookieFile;
@@ -183,6 +200,10 @@ final class TorEngine implements Closeable {
     }
 
     TorEngine(Context context, BridgeProfile profile, Status status, Runnable stopped, String country) {
+        this(context, profile, status, stopped, country, null);
+    }
+
+    TorEngine(Context context, BridgeProfile profile, Status status, Runnable stopped, String country, File probeRoot) {
         if (country != null && !country.matches("[A-Z]{2}")) throw new IllegalArgumentException("Invalid exit country");
         this.context = context;
         this.profile = profile;
@@ -190,14 +211,17 @@ final class TorEngine implements Closeable {
         this.stopped = stopped;
         exitCountry = country;
         directorySuffix = profile.directorySuffix + (country == null ? "" : "-" + country.toLowerCase(Locale.ROOT));
-        runtime = new File(context.getFilesDir(), "tor-run" + directorySuffix);
+        this.probeRoot = probeRoot;
+        runtime = probeRoot == null ? new File(context.getFilesDir(), "tor-run" + directorySuffix)
+                : new File(probeRoot, "r");
         socksFile = new File(runtime, "s");
         controlFile = new File(runtime, "c");
         cookieFile = new File(runtime, "cookie");
     }
 
     void start() throws IOException {
-        File data = new File(context.getNoBackupFilesDir(), "tor-data" + directorySuffix);
+        File data = probeRoot == null ? new File(context.getNoBackupFilesDir(), "tor-data" + directorySuffix)
+                : new File(probeRoot, "d");
         if ((!runtime.isDirectory() && !runtime.mkdirs()) || (!data.isDirectory() && !data.mkdirs())) {
             throw new IOException("Tor directories unavailable");
         }
@@ -235,6 +259,8 @@ final class TorEngine implements Closeable {
                     + (exitCountry == null ? "" : " · выход " + exitCountry));
         }
         new Thread(this::readBootstrap, "tor-bootstrap").start();
+        // A transport can inherit the output pipe. Process exit must not depend on EOF.
+        new Thread(this::observeExit, "tor-exit").start();
         new Thread(this::watch, "tor-control").start();
     }
 
@@ -271,6 +297,10 @@ final class TorEngine implements Closeable {
         } catch (IOException e) {
             if (!closed) Diagnostics.failure("Tor", "Чтение статуса процесса", e);
         }
+    }
+
+    private void observeExit() {
+        Process process = daemon;
         try {
             process.waitFor();
         } catch (InterruptedException e) {
@@ -284,9 +314,13 @@ final class TorEngine implements Closeable {
         }
     }
 
-    boolean networkReady() {
+    boolean running() {
         Process process = daemon;
-        return !closed && process != null && process.isAlive() && eventsReady && progress >= 100 && circuitReady;
+        return !closed && process != null && process.isAlive();
+    }
+
+    boolean networkReady() {
+        return running() && eventsReady && progress >= 100 && circuitReady;
     }
 
     private void updateStatus() {
@@ -490,6 +524,7 @@ final class TorEngine implements Closeable {
 
     LocalSocket connectTarget(Target target, String token, String ip, String host, int port,
                               int timeout, SocketRegistration registration) throws IOException {
+        long started = SystemClock.elapsedRealtime();
         Process process = daemon;
         if (closed || process == null || !process.isAlive()) throw new IOException("Tor starting");
         targets.putIfAbsent(targetKey(token, target.host), target);
@@ -536,6 +571,7 @@ final class TorEngine implements Closeable {
                 default: throw new IOException("Invalid SOCKS response");
             }
             reply.read(addressLength + 2);
+            target.connected(started);
             return socket;
         } catch (IOException | RuntimeException e) {
             closeQuietly(socket);
@@ -546,14 +582,19 @@ final class TorEngine implements Closeable {
 
     LocalSocket connectCountryTarget(Target target, String token, String ip, String host, int port,
                                      int timeout, SocketRegistration registration) throws IOException {
-        if (exitCountry == null || host.endsWith(".exit")) throw new ExitCountryFailure();
+        return connectCountryTarget(target, token, ip, host, port, timeout, registration, exitCountry);
+    }
+
+    private LocalSocket connectCountryTarget(Target target, String token, String ip, String host, int port,
+                                             int timeout, SocketRegistration registration, String country) throws IOException {
+        if (country == null || host.endsWith(".exit")) throw new ExitCountryFailure();
         // Each verification must be tied to this stream, even for concurrent connections to the same host.
         String probeToken = token.substring(0, Math.min(16, token.length())) + UUID.randomUUID().toString().replace("-", "");
         String key = targetKey(probeToken, target.host);
         LocalSocket socket = null;
         try {
             socket = connectTarget(target, probeToken, ip, host, port, timeout, registration);
-            target.requireCountry(exitCountry, registration);
+            target.requireCountry(country, registration);
             registration.check();
             target.accept();
             return socket;
@@ -562,6 +603,66 @@ final class TorEngine implements Closeable {
             throw e;
         } finally {
             targets.remove(key);
+        }
+    }
+
+    // The caller starts a separate Tor process for this survey. Its exit selection does not
+    // affect the process that carries apps' traffic.
+    boolean measureExitCountries(ExitLatency.Survey survey) throws IOException {
+        try (Control control = connectControl()) {
+            Set<String> countries = availableExitCountries(control, survey);
+            survey.total = countries.size();
+            boolean measured = false;
+            for (String country : countries) {
+                survey.check();
+                try {
+                    control.command("SETCONF ExitNodes={" + country.toLowerCase(Locale.ROOT) + "}");
+                    Target target = new Target(TorCheck.HOST, (code, ip, message) -> {}, false);
+                    try (LocalSocket socket = connectCountryTarget(target, "ping", "", TorCheck.HOST,
+                            443, 8_000, survey, country)) {
+                        measured = true;
+                    }
+                } catch (IOException failedCountry) {
+                    survey.check();
+                }
+                survey.completed++;
+            }
+            return measured;
+        }
+    }
+
+    private Set<String> availableExitCountries(Control control, SocketRegistration registration) throws IOException {
+        Set<String> countries = new TreeSet<>();
+        StringBuilder lookup = new StringBuilder("GETINFO");
+        String address = null;
+        for (String line : control.command("GETINFO ns/all")) {
+            if (line.startsWith("r ")) {
+                String[] cells = line.split(" ");
+                address = cells.length >= 8 ? cells[cells.length - 3] : null;
+            } else if (address != null && line.startsWith("s ")) {
+                String flags = line + " ";
+                if (flags.contains(" Exit ") && flags.contains(" Running ") && flags.contains(" Valid ")
+                        && !flags.contains(" BadExit ") && InetAddresses.isNumericAddress(address)) {
+                    lookup.append(" ip-to-country/").append(address);
+                }
+                address = null;
+                if (lookup.length() >= 2048) {
+                    registration.check();
+                    appendCountries(countries, control.command(lookup.toString()));
+                    lookup.setLength("GETINFO".length());
+                }
+            }
+        }
+        registration.check();
+        if (lookup.length() > "GETINFO".length()) appendCountries(countries, control.command(lookup.toString()));
+        return countries;
+    }
+
+    private static void appendCountries(Set<String> countries, List<String> replies) {
+        for (String line : replies) {
+            int separator = line.indexOf('=');
+            String country = separator < 0 ? null : Rules.countryCode(line.substring(separator + 1));
+            if (country != null) countries.add(country);
         }
     }
 

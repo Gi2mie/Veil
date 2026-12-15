@@ -1,0 +1,8 @@
+<resources>
+    <string name="sheet_country_order">TCP 延迟较低的国家或地区优先</string>
+    <string name="sheet_latency_value">%1$d 毫秒</string>
+    <string name="sheet_check_passed">检查通过</string>
+    <string name="sheet_check_incomplete">检查未完成</string>
+    <string name="sheet_step_queued">等待检查</string>
+    <string name="sheet_test_request">测试请求</string>
+</resources>

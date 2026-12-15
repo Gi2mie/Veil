@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_theme">Appearance theme</string>
+    <string name="theme_veil">Veil</string>
+    <string name="theme_dusk">Dusk</string>
+    <string name="home_connection_path">Connection path</string>
+    <string name="home_device">Device</string>
+    <string name="home_tor">Tor</string>
+    <string name="home_destination">Destination</string>
+    <string name="home_connect">Connect</string>
+    <string name="home_rules">VPN rules</string>
+    <string name="home_connect_prompt">Tap to connect</string>
+    <plurals name="home_app_count">
+        <item quantity="one">%d app</item>
+        <item quantity="other">%d apps</item>
+    </plurals>
+    <plurals name="home_site_count">
+        <item quantity="one">%d site</item>
+        <item quantity="other">%d sites</item>
+    </plurals>
+</resources>

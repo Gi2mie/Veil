@@ -17,6 +17,7 @@ import android.view.animation.PathInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.Switch;
 
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -38,7 +39,7 @@ final class TabSwipeFrame extends FrameLayout {
     private final float travel;
     private final float edge;
     private final int[] location = new int[2];
-    private final Rect editorBounds = new Rect();
+    private final Rect controlBounds = new Rect();
     private float downX;
     private float downY;
     private boolean tracking;
@@ -124,7 +125,7 @@ final class TabSwipeFrame extends FrameLayout {
         float left = Math.max(edge, gestures.left);
         float right = Math.max(edge, gestures.right);
         tracking = localX >= left && localX <= getWidth() - right && localY >= 0 && localY < getHeight()
-                && !hitsEditor(this, downX, downY);
+                && !hitsHorizontalControl(this, downX, downY);
     }
 
     private boolean claimDirection(MotionEvent event) {
@@ -141,16 +142,17 @@ final class TabSwipeFrame extends FrameLayout {
         return direction != 0;
     }
 
-    private boolean hitsEditor(View view, float rawX, float rawY) {
+    private boolean hitsHorizontalControl(View view, float rawX, float rawY) {
         if (!view.isShown()) return false;
-        if (!(view instanceof ViewGroup) && !(view instanceof EditText)) return false;
-        if (!view.getLocalVisibleRect(editorBounds)) return false;
+        boolean control = view instanceof EditText || view instanceof Switch;
+        if (!(view instanceof ViewGroup) && !control) return false;
+        if (!view.getLocalVisibleRect(controlBounds)) return false;
         view.getLocationOnScreen(location);
-        if (!editorBounds.contains((int) (rawX - location[0]), (int) (rawY - location[1]))) return false;
-        if (view instanceof EditText) return true;
+        if (!controlBounds.contains((int) (rawX - location[0]), (int) (rawY - location[1]))) return false;
+        if (control) return true;
         ViewGroup group = (ViewGroup) view;
         for (int i = 0; i < group.getChildCount(); i++) {
-            if (hitsEditor(group.getChildAt(i), rawX, rawY)) return true;
+            if (hitsHorizontalControl(group.getChildAt(i), rawX, rawY)) return true;
         }
         return false;
     }

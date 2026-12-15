@@ -1,0 +1,8 @@
+<resources>
+    <string name="sheet_country_order">TCP 遅延の小さい国・地域を優先</string>
+    <string name="sheet_latency_value">%1$d ミリ秒</string>
+    <string name="sheet_check_passed">確認に成功しました</string>
+    <string name="sheet_check_incomplete">確認が完了していません</string>
+    <string name="sheet_step_queued">確認待ち</string>
+    <string name="sheet_test_request">テストリクエスト</string>
+</resources>

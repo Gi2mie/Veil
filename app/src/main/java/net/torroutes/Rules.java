@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -42,12 +43,19 @@ final class Rules {
         final int active;
         final String primary;
         final String backup;
+        final boolean fallback;
 
         BridgeSettings(int mode, int active, String primary, String backup) {
+            this(mode, active, primary, backup, false);
+        }
+
+        BridgeSettings(int mode, int active, String primary, String backup, boolean fallback) {
             this.mode = mode;
             this.active = active;
             this.primary = primary;
             this.backup = backup;
+            this.fallback = fallback && mode == BridgeProfile.CUSTOM && active == PRIMARY_BRIDGES
+                    && !primary.isEmpty() && !backup.isEmpty() && !primary.equals(backup);
         }
 
         String activeBridges() {
@@ -74,12 +82,70 @@ final class Rules {
         }
     }
 
+    static final class RoutingState {
+        final Map<String, Integer> apps;
+        final Set<String> domains;
+        final ExitCountries countries;
+
+        RoutingState(Map<String, Integer> apps, Set<String> domains, ExitCountries countries) {
+            this.apps = Collections.unmodifiableMap(new LinkedHashMap<>(apps));
+            this.domains = Collections.unmodifiableSet(new HashSet<>(domains));
+            this.countries = countries;
+        }
+
+        Map<String, Integer> appModes(Set<String> browsers) {
+            Map<String, Integer> modes = new LinkedHashMap<>(apps);
+            if (!domains.isEmpty()) {
+                for (String browser : browsers) modes.putIfAbsent(browser, DOMAINS);
+            }
+            return modes;
+        }
+
+        @Override public boolean equals(Object other) {
+            if (!(other instanceof RoutingState)) return false;
+            RoutingState state = (RoutingState) other;
+            return apps.equals(state.apps) && domains.equals(state.domains)
+                    && countries.apps.equals(state.countries.apps) && countries.sites.equals(state.countries.sites);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(apps, domains, countries.apps, countries.sites);
+        }
+    }
+
     private final Context context;
     private final SharedPreferences preferences;
 
     Rules(Context context) {
         this.context = context;
         preferences = context.getSharedPreferences("rules", Context.MODE_PRIVATE);
+    }
+
+    void loadModes() {
+        Traffic.setPrivate(preferences.getBoolean("private_mode", false));
+        Traffic.powerSaving = preferences.getBoolean("power_saving", false);
+    }
+
+    void setPrivate(boolean value) {
+        Traffic.setPrivate(value);
+        preferences.edit().putBoolean("private_mode", value).apply();
+    }
+
+    void setPowerSaving(boolean value) {
+        Traffic.powerSaving = value;
+        preferences.edit().putBoolean("power_saving", value).apply();
+    }
+
+    Set<String> favorites() {
+        return new HashSet<>(preferences.getStringSet("favorite_exits", Collections.emptySet()));
+    }
+
+    void toggleFavorite(String code) {
+        String country = countryCode(code);
+        if (country == null) return;
+        Set<String> next = favorites();
+        if (!next.remove(country)) next.add(country);
+        preferences.edit().putStringSet("favorite_exits", next).apply();
     }
 
     private JSONObject apps() {
@@ -109,10 +175,6 @@ final class Rules {
         }
     }
 
-    Map<String, Integer> appModes() {
-        return appModes(domains().isEmpty() ? Collections.emptySet() : browsers());
-    }
-
     Map<String, Integer> appModes(Set<String> installedBrowsers) {
         Map<String, Integer> modes = explicitAppModes();
         if (!domains().isEmpty()) {
@@ -121,8 +183,26 @@ final class Rules {
         return modes;
     }
 
+    RoutingState routingState() {
+        synchronized (SETTINGS_LOCK) {
+            return new RoutingState(explicitAppModes(), domains(), exitCountries());
+        }
+    }
+
     boolean hasRouteSettings() {
         return !domains().isEmpty() || appModes(Collections.emptySet()).containsValue(ALL);
+    }
+
+    boolean applyBatch(RuleBatch action, Set<String> keys, boolean apps, String country) {
+        synchronized (SETTINGS_LOCK) {
+            RoutingState next = action.edit(routingState(), keys, apps, country);
+            if (Traffic.running && next.domains.isEmpty() && !next.apps.containsValue(ALL)) return false;
+            preferences.edit().putString("apps", new JSONObject(next.apps).toString())
+                    .putStringSet("domains", new TreeSet<>(next.domains))
+                    .putString(APP_COUNTRIES, new JSONObject(next.countries.apps).toString())
+                    .putString(SITE_COUNTRIES, new JSONObject(next.countries.sites).toString()).apply();
+            return true;
+        }
     }
 
     Set<String> browsers() {
@@ -179,15 +259,27 @@ final class Rules {
     }
 
     void restore(SettingsBackup backup) throws JSONException {
+        restore(backup, true);
+    }
+
+    void applyLocalProfile(SettingsBackup backup) throws JSONException {
+        restore(backup, false);
+    }
+
+    private void restore(SettingsBackup backup, boolean waitForDisk) throws JSONException {
         JSONObject appData = new JSONObject();
         for (Map.Entry<String, Integer> rule : backup.apps.entrySet()) appData.put(rule.getKey(), rule.getValue());
         synchronized (SETTINGS_LOCK) {
             SharedPreferences.Editor edit = preferences.edit().putString("apps", appData.toString())
                     .putStringSet("domains", new TreeSet<>(backup.sites))
                     .putString(APP_COUNTRIES, new JSONObject(backup.exitCountries.apps).toString())
-                    .putString(SITE_COUNTRIES, new JSONObject(backup.exitCountries.sites).toString())
-                    .putBoolean("auto_browser", backup.autoBrowser);
-            if (!writeBridges(edit, backup.bridges).commit()) {
+                    .putString(SITE_COUNTRIES, new JSONObject(backup.exitCountries.sites).toString());
+            // A rules-only file must not change the connection method or either private profile.
+            if (backup.bridges != null) {
+                writeBridges(edit.putBoolean("auto_browser", backup.autoBrowser), backup.bridges);
+            }
+            if (!waitForDisk) edit.apply();
+            else if (!edit.commit()) {
                 throw new JSONException("Android не сохранил настройки");
             }
         }
@@ -265,7 +357,8 @@ final class Rules {
         synchronized (SETTINGS_LOCK) {
             int active = preferences.getInt("active_bridge_profile", PRIMARY_BRIDGES);
             return new BridgeSettings(bridgeMode(), active == BACKUP_BRIDGES ? BACKUP_BRIDGES : PRIMARY_BRIDGES,
-                    bridgeText(PRIMARY_BRIDGES), bridgeText(BACKUP_BRIDGES));
+                    bridgeText(PRIMARY_BRIDGES), bridgeText(BACKUP_BRIDGES),
+                    preferences.getBoolean("allow_backup_bridges", false));
         }
     }
 
@@ -277,6 +370,7 @@ final class Rules {
 
     private SharedPreferences.Editor writeBridges(SharedPreferences.Editor edit, BridgeSettings bridges) {
         edit.putInt("bridge_mode", bridges.mode).putInt("active_bridge_profile", bridges.active)
+                .putBoolean("allow_backup_bridges", bridges.fallback)
                 .putString(BRIDGE_TEXT_KEYS[PRIMARY_BRIDGES], bridges.primary)
                 .putString(BRIDGE_TEXT_KEYS[BACKUP_BRIDGES], bridges.backup);
         if (!bridgeText(PRIMARY_BRIDGES).equals(bridges.primary)) edit.remove(BRIDGE_SUCCESS_KEYS[PRIMARY_BRIDGES]);
@@ -293,9 +387,12 @@ final class Rules {
     }
 
     void recordBridgeSuccess(BridgeSettings attempted) {
+        if (Traffic.privateMode) return;
         synchronized (SETTINGS_LOCK) {
             if (bridgeText(attempted.active).equals(attempted.activeBridges())) {
                 preferences.edit().putLong(BRIDGE_SUCCESS_KEYS[attempted.active], System.currentTimeMillis()).apply();
+                java.util.List<String> lines = BridgeProfile.parse(attempted.activeBridges());
+                if (lines.size() == 1) BridgeCheck.remember(context, lines.get(0));
             }
         }
     }
@@ -304,12 +401,44 @@ final class Rules {
         return new TreeSet<>(preferences.getStringSet("domains", new TreeSet<>()));
     }
 
-    void setDomains(TreeSet<String> domains) {
+    boolean addDomain(String domain) {
+        return addDomains(Collections.singleton(domain)) > 0;
+    }
+
+    int addDomains(Set<String> additions) {
         synchronized (SETTINGS_LOCK) {
+            TreeSet<String> sites = domains();
+            int before = sites.size();
+            if (!sites.addAll(additions)) return 0;
+            preferences.edit().putStringSet("domains", sites).apply();
+            return sites.size() - before;
+        }
+    }
+
+    boolean removeDomain(String domain) {
+        synchronized (SETTINGS_LOCK) {
+            TreeSet<String> sites = domains();
+            if (!sites.remove(domain)) return false;
             Map<String, String> countries = countryMap(false);
-            countries.keySet().retainAll(domains);
-            preferences.edit().putStringSet("domains", new TreeSet<>(domains))
+            countries.remove(domain);
+            preferences.edit().putStringSet("domains", sites)
                     .putString(SITE_COUNTRIES, new JSONObject(countries).toString()).apply();
+            return true;
+        }
+    }
+
+    boolean renameDomain(String domain, String replacement) {
+        synchronized (SETTINGS_LOCK) {
+            TreeSet<String> domains = domains();
+            if (domain.equals(replacement)) return domains.contains(domain);
+            if (domains.contains(replacement) || !domains.remove(domain)) return false;
+            domains.add(replacement);
+            Map<String, String> countries = countryMap(false);
+            String country = countries.remove(domain);
+            if (country != null && !replacement.endsWith(".onion")) countries.put(replacement, country);
+            preferences.edit().putStringSet("domains", domains)
+                    .putString(SITE_COUNTRIES, new JSONObject(countries).toString()).apply();
+            return true;
         }
     }
 
@@ -329,9 +458,10 @@ final class Rules {
     }
 
     static String parseDomain(String input) {
+        if (input == null) return null;
         try {
             String text = input.trim();
-            URI uri = URI.create(text.contains("://") ? text : "https://" + text);
+            URI uri = URI.create(text.matches("^[a-zA-Z][a-zA-Z0-9+.-]*://.*") ? text : "https://" + text);
             if (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme())) return null;
             String host = uri.getRawAuthority();
             if (host == null || host.contains("@") || host.contains("[") || host.contains("%")) return null;
@@ -351,6 +481,25 @@ final class Rules {
             return host;
         } catch (IllegalArgumentException e) {
             return null;
+        }
+    }
+
+    static final class SiteBatch {
+        final Set<String> domains = new TreeSet<>();
+        int errorLine;
+
+        SiteBatch(String input) {
+            String[] lines = input.split("\\r\\n|[\\r\\n]");
+            for (int i = 0; i < lines.length; i++) {
+                if (lines[i].trim().isEmpty()) continue;
+                String parsed = parseDomain(lines[i]);
+                if (parsed == null) {
+                    errorLine = i + 1;
+                    domains.clear();
+                    break;
+                }
+                domains.add(parsed);
+            }
         }
     }
 }

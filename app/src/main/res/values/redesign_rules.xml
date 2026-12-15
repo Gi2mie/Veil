@@ -1,0 +1,7 @@
+<resources>
+    <string name="rule_edit_short">Edit</string>
+    <string name="rule_delete_short">Delete</string>
+    <string name="rule_country_short">Country</string>
+    <string name="rule_rotate_short">Refresh</string>
+    <string name="rule_open_short">Open</string>
+</resources>

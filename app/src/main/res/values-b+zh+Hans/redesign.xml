@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_theme">外观主题</string>
+    <string name="theme_veil">薄纱</string>
+    <string name="theme_dusk">暮色</string>
+    <string name="home_connection_path">连接路径</string>
+    <string name="home_device">设备</string>
+    <string name="home_tor">Tor</string>
+    <string name="home_connect">连接</string>
+    <string name="home_destination">目标</string>
+    <string name="home_rules">VPN 规则</string>
+    <string name="home_connect_prompt">点按以连接</string>
+    <plurals name="home_app_count">
+        <item quantity="other">%d 个应用</item>
+    </plurals>
+    <plurals name="home_site_count">
+        <item quantity="other">%d 个网站</item>
+    </plurals>
+</resources>

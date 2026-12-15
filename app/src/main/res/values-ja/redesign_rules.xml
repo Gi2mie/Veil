@@ -1,0 +1,7 @@
+<resources>
+    <string name="rule_edit_short">編集</string>
+    <string name="rule_delete_short">削除</string>
+    <string name="rule_country_short">国・地域</string>
+    <string name="rule_rotate_short">更新</string>
+    <string name="rule_open_short">開く</string>
+</resources>

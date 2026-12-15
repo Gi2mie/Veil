@@ -14,6 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot
+& "$PSScriptRoot/check-locales.ps1"
 $baseline = (Resolve-Path -LiteralPath $BaselineApk).Path
 $java = Join-Path (Resolve-Path -LiteralPath $JavaBin).Path 'java.exe'
 $javac = Join-Path $JavaBin 'javac.exe'
@@ -34,9 +35,10 @@ $outputPath = [IO.Path]::GetFullPath($Output)
 $verifiedBaselines = @(
     '1BA1C0EB03D7F2B52896BBD567BE6E522352EAC6998F9C83D1F84A9DCF1F2F33'
     '60B87A02BEA4919B07E15DA11FA037F1FA4B538FB754A15BBFAE6D8BDD117C76'
+    '850D780CAECBE18A3040D6DF69D2907C86E66C5E34EBDA78833AEA16F67A6D58'
 )
 if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -notin $verifiedBaselines) {
-    throw 'Expected the original TorRoutes-0.6.apk or the published Veil-1.2.1-Test.apk.'
+    throw 'Expected TorRoutes-0.6.apk, Veil-1.2.1-Test.apk or Veil-1.2.3.apk.'
 }
 
 function Invoke-BuildStep {
@@ -110,11 +112,14 @@ try {
         GOOS = 'android'; GOARCH = 'arm'; GOARM = '7'; CGO_ENABLED = '1'
         CC = '"' + $clang + '" --target=armv7a-linux-androideabi29'
     }
+    $arm64 = $goCache + @{ GOOS = 'android'; GOARCH = 'arm64'; CGO_ENABLED = '0' }
     $intel = $goCache + @{ GOOS = 'linux'; GOARCH = 'amd64'; CGO_ENABLED = '0' }
     $armPacket = Join-Path $native 'arm-packet.so'
+    $arm64Packet = Join-Path $native 'arm64-packet.so'
     $armTransport = Join-Path $native 'arm-lyrebird.so'
     $intelPacket = Join-Path $native 'x64-packet.so'
     Invoke-NativeBuild (Join-Path $project 'native') $arm @('-ldflags', '-s -w', '-o', $armPacket, '.')
+    Invoke-NativeBuild (Join-Path $project 'native') $arm64 @('-ldflags', '-s -w', '-o', $arm64Packet, '.')
     Invoke-NativeBuild (Join-Path $project 'transport') $arm @('-mod=vendor', '-ldflags',
         '-s -w -checklinkname=0 -X main.lyrebirdVersion=0332f937b740 -extldflags=-Wl,-z,max-page-size=16384',
         '-o', $armTransport, './cmd/lyrebird')
@@ -124,6 +129,7 @@ try {
     $replacements = @{
         'lib/armeabi-v7a/libpacket.so' = $armPacket
         'lib/armeabi-v7a/liblyrebird.so' = $armTransport
+        'lib/arm64-v8a/libpacket.so' = $arm64Packet
         'lib/x86_64/libpacket.so' = $intelPacket
     }
     $armTor = 'lib/armeabi-v7a/libtor.so'
@@ -133,7 +139,9 @@ try {
         $apkZip = [IO.Compression.ZipFile]::Open($unsigned, [IO.Compression.ZipArchiveMode]::Update)
         try {
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apkZip, (Join-Path $dex 'classes.dex'), 'classes.dex') | Out-Null
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apkZip, (Join-Path $project 'CHANGELOG.md'), 'assets/CHANGELOG.md') | Out-Null
             foreach ($entry in $originalZip.Entries) {
+                if ($entry.FullName -eq 'assets/CHANGELOG.md') { continue }
                 if ($entry.Name -eq '' -or $entry.FullName -notmatch '^(lib/|assets/)') { continue }
                 if ($replacements.ContainsKey($entry.FullName) -or $entry.FullName -eq $armTor) { continue }
                 Copy-ApkEntry $entry $apkZip $entry.FullName

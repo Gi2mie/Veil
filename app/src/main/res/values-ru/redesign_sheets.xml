@@ -1,0 +1,8 @@
+<resources>
+    <string name="sheet_country_order">Сначала страны с меньшей задержкой TCP</string>
+    <string name="sheet_latency_value">%1$d мс</string>
+    <string name="sheet_check_passed">Проверка пройдена</string>
+    <string name="sheet_check_incomplete">Проверка не завершена</string>
+    <string name="sheet_step_queued">Ожидает проверки</string>
+    <string name="sheet_test_request">Тестовый запрос</string>
+</resources>

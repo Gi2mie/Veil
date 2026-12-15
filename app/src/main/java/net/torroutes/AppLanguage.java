@@ -40,6 +40,7 @@ final class AppLanguage {
         } else if (!tag.equals(legacyTag(activity))) {
             activity.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().putString(OVERRIDE, tag).apply();
             RouteVpn.refreshLabels();
+            VeilWidget.refresh(activity);
             activity.recreate();
         }
     }

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_fallback">Переходить на запасные мосты</string>
+    <string name="fallback_hint">Сначала Veil пробует основные мосты. Если Tor остановится или не подключится за 90 секунд, Veil попробует другой профиль. Заполни оба списка.</string>
+    <string name="duplicate_profiles">Укажи разные мосты в двух профилях.</string>
+    <string name="retry_in">Повтор Tor через %1$d с</string>
+    <string name="encrypt_copy">Зашифровать паролем</string>
+    <string name="include_profiles">Добавить способ подключения и оба списка мостов</string>
+    <string name="copy_password">Пароль резервной копии</string>
+    <string name="repeat_password">Повтори пароль</string>
+    <string name="password_hint">Минимум 10 символов. Сохрани пароль отдельно. Veil не сможет его восстановить.</string>
+    <string name="plain_hint">В JSON будут видны приложения, сайты и страны выхода. Мосты в файл не попадут.</string>
+    <string name="password_short">Введи хотя бы 10 символов.</string>
+    <string name="password_mismatch">Пароли не совпадают.</string>
+    <string name="copy_busy">Обработка…</string>
+    <string name="unlock_copy">Расшифровать</string>
+    <string name="unlock_hint">Введи пароль, с которым сохранялась эта копия.</string>
+    <string name="unlock_failed">Неверный пароль или повреждённый файл. Настройки не изменены.</string>
+    <string name="preserve_profiles">Способ подключения и мосты на телефоне сохранятся.</string>
+    <string name="replace_profiles">Способ подключения и оба профиля мостов будут заменены. Автопереход на запасные мосты отключится.</string>
+    <string name="test_again">Повторить</string>
+    <string name="failure_refused">В соединении отказано</string>
+    <string name="failure_unreachable">Адрес недоступен</string>
+    <string name="failure_denied">Соединение запрещено</string>
+    <string name="failure_country">Страна выхода недоступна</string>
+    <string name="failure_orbot">Orbot недоступен</string>
+    <string name="failure_busy">Лимит соединений</string>
+    <string name="hint_timeout">Повтори попытку чуть позже. Если долго отвечает только этот сайт, запроси новый выход и обнови страницу.</string>
+    <string name="hint_refused">Удалённый узел отклонил подключение. Проверь адрес и порт или повтори попытку позже.</string>
+    <string name="hint_unreachable">Проверь адрес. Если другие сайты открываются, попробуй новый выход Tor.</string>
+    <string name="hint_denied">Запрошенное соединение не разрешено. Проверь адрес назначения и порт.</string>
+    <string name="hint_country">Не удалось подтвердить выход в выбранной стране. Повтори позже или выбери другую страну в «Правилах».</string>
+    <string name="hint_orbot">Запусти Orbot и дождись подключения. Затем повтори проверку в Veil.</string>
+    <string name="hint_busy">Подожди завершения текущих подключений и повтори попытку.</string>
+    <string name="hint_tor">Дождись подключения Tor. Если попытки повторяются, проверь мосты и способ подключения в настройках.</string>
+    <string name="hint_network">Проверь Wi-Fi или мобильный интернет. Veil повторит подключение, когда сеть станет доступна.</string>
+    <string name="hint_vpn">Подключи VPN на главной и подтверди запрос Android. Если обработка трафика остановилась, перезапусти VPN.</string>
+    <string name="hint_other">Повтори проверку. Если не открываются разные сайты, переподключи Tor на главной.</string>
+</resources>

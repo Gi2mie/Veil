@@ -26,6 +26,12 @@ final class TorCheck {
     private TorCheck() {}
 
     static void requireTorExit(LocalSocket upstream, Executor workers) throws IOException {
+        withSocket(upstream, workers, socket -> { requireTorExit(socket); return null; });
+    }
+
+    interface Request<T> { T run(Socket socket) throws IOException; }
+
+    static <T> T withSocket(LocalSocket upstream, Executor workers, Request<T> request) throws IOException {
         InetAddress loopback = InetAddresses.parseNumericAddress("127.0.0.1");
         // A connected TCP socket lets Android TLS verify the host over the Unix Tor socket.
         try (ServerSocket listener = new ServerSocket(0, 1, loopback);
@@ -51,7 +57,7 @@ final class TorCheck {
                         TorEngine.closeQuietly(peer);
                     }
                 });
-                requireTorExit(client);
+                return request.run(client);
             }
         }
     }

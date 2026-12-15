@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_dark" android:gravity="center_vertical"
+    android:orientation="horizontal" android:paddingHorizontal="12dp">
+    <ImageView android:layout_width="36dp" android:layout_height="36dp" android:src="@drawable/ic_tor_tile"
+        android:id="@+id/widget_mark" android:importantForAccessibility="no"/>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_marginHorizontal="10dp" android:orientation="vertical" android:layout_weight="1">
+        <TextView android:id="@+id/widget_name" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/veil_name" android:textStyle="bold"
+            android:textSize="18sp" android:textColor="#FFF9FF" android:maxLines="1"/>
+        <TextView android:id="@+id/widget_state" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/vpn_off" android:textSize="13sp"
+            android:textColor="#E0C2FF" android:maxLines="1" android:ellipsize="end"/>
+    </LinearLayout>
+    <ImageView android:id="@+id/widget_switch" android:layout_width="46dp" android:layout_height="46dp"
+        android:padding="11dp" android:background="@drawable/widget_button" android:src="@drawable/widget_power"
+        android:contentDescription="@string/home_connect"/>
+</LinearLayout>

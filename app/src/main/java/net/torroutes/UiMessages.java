@@ -12,6 +12,7 @@ final class UiMessages {
     private static final String STOPPED = "Tor остановился" + SEPARATOR;
     private static final String RESTORING = "Tor восстанавливает цепочку" + SEPARATOR;
     private static final String BOOTSTRAP = "Tor" + SEPARATOR;
+    private static final Pattern RETRY = Pattern.compile("Повтор Tor через (\\d+) с");
     private static final Pattern BRIDGE_ADDRESS = Pattern.compile("Мост в строке (\\d+) должен содержать адрес и порт\\.");
     private static final Pattern BRIDGE_PARAMS = Pattern.compile("Проверь параметры моста в строке (\\d+)\\.");
     private static final Pattern COUNTRY_EXIT = Pattern.compile("Выход ([A-Z]{2})( · строим цепочку| недоступен)");
@@ -72,6 +73,7 @@ final class UiMessages {
             case "Соединение Tor не открылось": return context.getString(R.string.route_tor_socket_failed);
             case "Нужно разрешение Android на VPN": return context.getString(R.string.status_permission_needed);
             case "Запускаем VPN…": return context.getString(R.string.status_vpn_starting);
+            case "VPN не запустился":
             case "Android не запустил VPN": return context.getString(R.string.status_vpn_failed);
             case "Разрешение VPN отозвано": return context.getString(R.string.status_permission_revoked);
             case "Ожидаем Wi-Fi или мобильную сеть…": return context.getString(R.string.status_network_wait);
@@ -89,6 +91,8 @@ final class UiMessages {
     }
 
     private static String formatted(Context context, String message) {
+        Matcher retry = RETRY.matcher(message);
+        if (retry.matches()) return context.getString(R.string.retry_in, Integer.parseInt(retry.group(1)));
         if (message.startsWith(READY)) {
             return context.getString(R.string.status_ready, display(context, message.substring(READY.length())));
         }

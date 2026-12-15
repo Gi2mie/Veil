@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_check">Check</string>
+    <string name="retry_tor">Reconnect Tor</string>
+    <string name="restart_vpn">Restart VPN</string>
+    <string name="capture_failure">VPN needs attention</string>
+    <string name="apply_rules">Apply VPN rules</string>
+    <string name="apply_now">Apply</string>
+    <string name="applying">Applying…</string>
+    <string name="pending_hint">Reconnect the VPN to use the new rules.</string>
+    <string name="keep_rule">Add a rule or disconnect the VPN. The previous rules are still active.</string>
+    <string name="apply_failed">Could not start the new VPN. The previous rules are still active.</string>
+    <string name="find_site">Find a site</string>
+    <string name="find_route">Site, app or exit IP</string>
+    <string name="no_matches">No matches</string>
+    <string name="batch_hint">Enter one address per line. Existing rules will be kept.</string>
+    <string name="batch_too_long">Split this list into smaller groups.</string>
+    <string name="invalid_line">Check the address on line %1$d.</string>
+    <string name="batch_added">New rules added · %1$d</string>
+    <string name="filter_all">All</string>
+    <string name="clear_routes">Clear route history</string>
+    <string name="clear_hint">This removes recent entries. New connections will still appear.</string>
+    <string name="route_details">Connection details</string>
+    <string name="more_sites">Show more sites</string>
+</resources>

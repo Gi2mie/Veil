@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="210dp" android:minHeight="58dp"
+    android:targetCellWidth="4" android:targetCellHeight="1"
+    android:resizeMode="horizontal" android:minResizeWidth="210dp"
+    android:widgetCategory="home_screen" android:updatePeriodMillis="0"
+    android:description="@string/widget_hint"
+    android:initialLayout="@layout/veil_widget"
+    android:previewLayout="@layout/veil_widget" />

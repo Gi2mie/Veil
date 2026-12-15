@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_check">检查</string>
+    <string name="retry_tor">重新连接 Tor</string>
+    <string name="restart_vpn">重启 VPN</string>
+    <string name="capture_failure">VPN 异常</string>
+    <string name="apply_rules">应用 VPN 规则</string>
+    <string name="apply_now">应用</string>
+    <string name="applying">正在应用…</string>
+    <string name="pending_hint">重新连接 VPN 以使用新规则。</string>
+    <string name="keep_rule">请添加规则或断开 VPN。原有规则仍然有效。</string>
+    <string name="apply_failed">无法重新连接 VPN。原有规则仍然有效。</string>
+    <string name="find_site">搜索网站</string>
+    <string name="find_route">网站、应用或 IP</string>
+    <string name="no_matches">没有匹配结果</string>
+    <string name="batch_hint">每行输入一个地址。已添加的网站将被跳过。</string>
+    <string name="batch_too_long">请将列表分成几部分。</string>
+    <string name="invalid_line">请检查第 %1$d 行的地址。</string>
+    <string name="batch_added">新增规则 · %1$d</string>
+    <string name="filter_all">全部</string>
+    <string name="clear_routes">清空路由记录</string>
+    <string name="clear_hint">将删除最近的记录。新连接仍会显示。</string>
+    <string name="route_details">连接详情</string>
+    <string name="more_sites">显示更多网站</string>
+</resources>

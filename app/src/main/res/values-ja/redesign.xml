@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_theme">外観テーマ</string>
+    <string name="theme_veil">ヴェール</string>
+    <string name="theme_dusk">薄暮</string>
+    <string name="home_connection_path">接続経路</string>
+    <string name="home_device">端末</string>
+    <string name="home_tor">Tor</string>
+    <string name="home_connect">接続</string>
+    <string name="home_destination">接続先</string>
+    <string name="home_rules">VPN ルール</string>
+    <string name="home_connect_prompt">タップして接続</string>
+    <plurals name="home_app_count">
+        <item quantity="other">アプリ %d 件</item>
+    </plurals>
+    <plurals name="home_site_count">
+        <item quantity="other">サイト %d 件</item>
+    </plurals>
+</resources>

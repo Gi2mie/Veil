@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.net.ConnectivityManager;
@@ -17,6 +18,7 @@ import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Handler;
@@ -28,6 +30,7 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
 import android.util.Log;
+import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.Closeable;
@@ -52,9 +55,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -66,16 +69,21 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 public final class RouteVpn extends VpnService {
     static final String START = "net.torroutes.START";
     static final String STOP = "net.torroutes.STOP";
     static final String RECONNECT = "net.torroutes.RECONNECT";
+    static final String APPLY_RULES = "net.torroutes.APPLY_RULES";
     static final String ROTATE_APP = "net.torroutes.ROTATE_APP";
     static final String ROTATE_SITE = "net.torroutes.ROTATE_SITE";
     static final String ROTATE_TARGET = "target";
+    private static final String ROTATE_FOREGROUND_APP = "net.torroutes.ROTATE_FOREGROUND_APP";
+    private static final String ROTATE_SESSION = "session";
     private static final String CHANNEL = "routes";
     private static final int NOTICE = 42;
+    private static final long NOTICE_REFRESH_MS = 2_000;
     private static final ScheduledExecutorService TOR_WORK = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "routes-tor-lifecycle");
         thread.setDaemon(true);
@@ -84,16 +92,22 @@ public final class RouteVpn extends VpnService {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile Session active;
+    // Only the main thread installs, cancels or commits a replacement.
+    private Session replacement;
     private static volatile RouteVpn runningService;
+    private final Runnable refreshWidget = () -> VeilWidget.refresh(this);
 
     @Override public void onCreate() {
         super.onCreate();
+        new Rules(this).loadModes();
         runningService = this;
+        Traffic.addVpnListener(refreshWidget);
     }
 
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         refreshLabels();
+        VeilWidget.refresh(this);
     }
 
     static void refreshLabels() {
@@ -103,17 +117,72 @@ public final class RouteVpn extends VpnService {
         notices.notify(NOTICE, service.notification(Traffic.status));
     }
 
-    static CompletableFuture<ConnectionCheck.Result> checkConnection() {
+    static CompletableFuture<ConnectionCheck.Result> checkConnection(Consumer<ConnectionCheck.Stage> onStage) {
+        onStage.accept(ConnectionCheck.Stage.VPN);
         RouteVpn service = runningService;
         Session session = service == null ? null : service.active;
-        if (session != null) return session.checkConnection();
+        if (session != null) return session.checkConnection(onStage);
         return CompletableFuture.completedFuture(new ConnectionCheck.Result("выключен", "ожидает VPN", "пропущен"));
+    }
+
+    static boolean hasPendingRules(Rules rules) {
+        RouteVpn service = runningService;
+        Session session = service == null ? null : service.active;
+        return session != null && !session.routing.equals(rules.routingState());
+    }
+
+    static Rules.RoutingState activeRouting() {
+        RouteVpn service = runningService;
+        Session current = service == null ? null : service.active;
+        return current == null ? null : current.routing;
+    }
+
+    static String releasesViaTor() throws IOException {
+        RouteVpn service = runningService;
+        Session session = service == null ? null : service.active;
+        if (session == null || !Traffic.capturing || Traffic.onlineSince == 0)
+            throw new IOException("Tor unavailable");
+        return session.fetchReleases();
+    }
+
+    static boolean applyingRules() {
+        RouteVpn service = runningService;
+        return service != null && service.replacement != null;
+    }
+
+    static boolean captureFailed() {
+        RouteVpn service = runningService;
+        Session session = service == null ? null : service.active;
+        return session != null && session.nativeDead;
+    }
+
+    static boolean hasActiveRule(String key, boolean app) {
+        RouteVpn service = runningService;
+        Session session = service == null ? null : service.active;
+        return session != null && session.hasActiveRule(key, app);
+    }
+
+    static ExitLatency.Survey measureExitLatency() {
+        RouteVpn service = runningService;
+        Session session = service == null ? null : service.active;
+        return session == null ? null : session.measureExitLatency();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? "" : intent.getAction();
         if (STOP.equals(action)) {
             stopRoutes("Отключено");
+            return START_NOT_STICKY;
+        }
+        if (APPLY_RULES.equals(action)) {
+            Session previous = active;
+            if (previous == null) stopSelf();
+            else if (replacement == null && (previous.captureReady || previous.nativeDead)
+                    && (previous.nativeDead || hasPendingRules(previous.rules))) {
+                Session next = new Session();
+                replacement = next;
+                new Thread(next::start, "routes-apply").start();
+            }
             return START_NOT_STICKY;
         }
         if (RECONNECT.equals(action)) {
@@ -129,12 +198,19 @@ public final class RouteVpn extends VpnService {
             if (session == null) stopSelf();
             return START_NOT_STICKY;
         }
+        if (ROTATE_FOREGROUND_APP.equals(action)) {
+            Session session = active;
+            if (session == null) stopSelf();
+            else session.rotateFromNotice(intent);
+            return START_NOT_STICKY;
+        }
         if (!START.equals(action) || active != null) return START_NOT_STICKY;
         if (VpnService.prepare(this) != null) {
             stopRoutes("Нужно разрешение Android на VPN");
             return START_NOT_STICKY;
         }
         createNoticeChannel();
+        Traffic.beginSession();
         Session session = new Session();
         active = session;
         Traffic.clear();
@@ -151,6 +227,7 @@ public final class RouteVpn extends VpnService {
             stopRoutes("Android не запустил VPN");
             return START_NOT_STICKY;
         }
+        main.post(session.pollForegroundNotice);
         new Thread(session::start, "routes-start").start();
         return START_NOT_STICKY;
     }
@@ -160,10 +237,45 @@ public final class RouteVpn extends VpnService {
         int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent open = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class), flags);
         PendingIntent stop = PendingIntent.getService(this, 2, new Intent(this, RouteVpn.class).setAction(STOP), flags);
-        return new Notification.Builder(this, CHANNEL).setContentTitle(getString(R.string.veil_name))
-                .setContentText(UiMessages.display(localized, status)).setSmallIcon(R.drawable.ic_tor_tile)
-                .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-                .addAction(new Notification.Action.Builder(null, localized.getText(R.string.disconnect), stop).build()).build();
+        String connection = UiMessages.display(localized, status);
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
+                .setContentTitle(getString(R.string.veil_name)).setContentText(connection)
+                .setSmallIcon(R.drawable.ic_tor_tile).setContentIntent(open)
+                .setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE);
+        Session session = active;
+        if (session != null && !Traffic.privateMode) {
+            Scope scope = session.noticeScope;
+            if (scope != null) {
+                long millis = session.noticeLatency;
+                String latency = millis == 0 ? localized.getString(R.string.waiting_traffic)
+                        : localized.getString(R.string.notice_tcp_latency, millis);
+                String details = localized.getString(R.string.notice_app_status, scope.label, latency);
+                builder.setContentText(details)
+                        .setStyle(new Notification.BigTextStyle().bigText(details + "\n" + connection));
+                if (session.noticeCanRotate) {
+                    Uri address = new Uri.Builder().scheme("veil").authority("rotate-app")
+                            .appendPath(session.tokenSalt).appendPath(scope.key).build();
+                    Intent rotate = new Intent(this, RouteVpn.class).setAction(ROTATE_FOREGROUND_APP)
+                            .setData(address).putExtra(ROTATE_TARGET, scope.key).putExtra(ROTATE_SESSION, session.tokenSalt);
+                    PendingIntent changeExit = PendingIntent.getService(this, 3, rotate, flags);
+                    Notification.Action.Builder exit = new Notification.Action.Builder(null,
+                            localized.getText(R.string.new_exit), changeExit);
+                    if (Build.VERSION.SDK_INT >= 31) exit.setAuthenticationRequired(true);
+                    builder.addAction(exit.build());
+                }
+            } else if (session.noticeNeedsAccess) {
+                Intent access = ForegroundApp.usageAccessIntent();
+                ResolveInfo settings = getPackageManager().resolveActivity(access, PackageManager.MATCH_SYSTEM_ONLY);
+                if (settings != null && settings.activityInfo != null) {
+                    access.setClassName(settings.activityInfo.packageName, settings.activityInfo.name);
+                    PendingIntent grant = PendingIntent.getActivity(this, 4, access, flags);
+                    builder.addAction(new Notification.Action.Builder(null,
+                            localized.getText(R.string.notice_usage_access), grant).build());
+                }
+            }
+        }
+        return builder.addAction(new Notification.Action.Builder(null,
+                localized.getText(R.string.disconnect), stop).build()).build();
     }
 
     private NotificationManager createNoticeChannel() {
@@ -174,6 +286,10 @@ public final class RouteVpn extends VpnService {
     }
 
     private void stopRoutes(String status) {
+        if (replacement != null) {
+            replacement.close();
+            replacement = null;
+        }
         Session previous = active;
         active = null;
         if (previous != null) previous.close();
@@ -183,6 +299,20 @@ public final class RouteVpn extends VpnService {
         stopSelf();
     }
 
+    private void commitReplacement(Session next) {
+        if (replacement != next) return;
+        replacement = null;
+        Session previous = active;
+        active = next;
+        previous.close();
+        Traffic.clear();
+        Traffic.canReconnect = false;
+        Traffic.updateVpn(true, false, "Запускаем VPN…");
+        getSystemService(NotificationManager.class).notify(NOTICE, notification(Traffic.status));
+        main.post(next.pollForegroundNotice);
+        new Thread(next::startCapture, "routes-capture").start();
+    }
+
     @Override public void onRevoke() {
         main.post(() -> stopRoutes("Разрешение VPN отозвано"));
     }
@@ -190,6 +320,7 @@ public final class RouteVpn extends VpnService {
     @Override public void onDestroy() {
         if (runningService == this) runningService = null;
         if (active != null) stopRoutes("Отключено");
+        Traffic.removeVpnListener(refreshWidget);
         super.onDestroy();
     }
 
@@ -198,14 +329,16 @@ public final class RouteVpn extends VpnService {
         final String label;
         final int mode;
         final String country;
+        final boolean uniquePackage;
         final Semaphore streams = new Semaphore(72);
         final Semaphore openingTor = new Semaphore(20);
 
-        Scope(String key, String label, int mode, String country) {
+        Scope(String key, String label, int mode, String country, boolean uniquePackage) {
             this.key = key;
             this.label = label;
             this.mode = mode;
             this.country = country;
+            this.uniquePackage = uniquePackage;
         }
     }
 
@@ -237,6 +370,7 @@ public final class RouteVpn extends VpnService {
     }
 
     private static final class TorFlow implements TorEngine.SocketRegistration {
+        boolean failedOpening; // guarded by rotationLock
         final Scope scope;
         final String name;
         final LocalSocket client;
@@ -306,13 +440,21 @@ public final class RouteVpn extends VpnService {
         private final Map<String, Rotation> siteRotations = new HashMap<>();
         private final Set<TorFlow> torFlows = new java.util.HashSet<>();
         private long rotationCount;
-        private final Scope unknown = new Scope("unknown", "Приложение не определено", Rules.ALL, null);
+        private final Scope unknown = new Scope("unknown", "Приложение не определено", Rules.ALL, null, false);
         private final Set<Closeable> pipes = Collections.newSetFromMap(new ConcurrentHashMap<>());
         private final ExecutorService workers = Executors.newCachedThreadPool();
+        private final ForegroundApp foregroundApp = new ForegroundApp(RouteVpn.this);
+        private final Runnable pollForegroundNotice = this::pollForegroundNotice;
+        private Scope noticeScope;
+        private long noticeLatency;
+        private boolean noticeCanRotate;
+        private boolean noticeNeedsAccess;
         private final ConnectivityManager networkManager = getSystemService(ConnectivityManager.class);
         private final Rules rules = new Rules(RouteVpn.this);
-        private final TreeSet<String> domains = rules.domains();
-        private final Rules.ExitCountries exitCountries = rules.exitCountries();
+        private final SessionUsage usage = Traffic.usage;
+        private final Rules.RoutingState routing = rules.routingState();
+        private final Set<String> domains = routing.domains;
+        private final Rules.ExitCountries exitCountries = routing.countries;
         private final boolean hasSiteCountry = domains.stream().anyMatch(site -> exitCountries.forSite(site) != null);
         private final LinkedHashMap<String, CountryEngine> countryEngines = new LinkedHashMap<>(4, 0.75f, true);
         private final Map<String, Long> countryRetryAfter = new HashMap<>();
@@ -323,26 +465,25 @@ public final class RouteVpn extends VpnService {
         private final File setup = new File(getFilesDir(), "tun-" + relayName.substring(relayName.length() - 12));
         private volatile TorEngine tor;
         private volatile ExternalTor externalTor;
-        private volatile Object torAttempt;
+        private volatile TorAttempt torAttempt;
         private volatile boolean closed;
         private volatile boolean nativeDead;
         private volatile boolean captureReady;
+        private final CountDownLatch packetStarted = new CountDownLatch(1);
         private volatile boolean networkUp = true;
         private volatile boolean networkChanging;
         private volatile Network underlying;
         private Network reportedNetwork;
-        private long networkRevision;
+        private volatile long networkRevision;
         private ScheduledFuture<?> networkRecovery;
         private volatile String torMessage = "Tor запускается…";
         private final AtomicBoolean torQueued = new AtomicBoolean();
         private boolean networkCallbackRegistered;
-        private int torRecoveries;
-        private int torMethod;
         private final Runnable checkPhysicalNetwork = new Runnable() {
             @Override public void run() {
                 if (closed) return;
                 refreshPhysicalNetwork();
-                if (!closed) main.postDelayed(this, 3_000);
+                if (!closed) main.postDelayed(this, networkPollDelay());
             }
         };
         private final ConnectivityManager.NetworkCallback networkChanges = new ConnectivityManager.NetworkCallback() {
@@ -361,6 +502,69 @@ public final class RouteVpn extends VpnService {
         private volatile ParcelFileDescriptor tun;
         private LocalServerSocket server;
         private Process nativeProcess;
+
+        private void pollForegroundNotice() {
+            if (closed || active != this) return;
+            if (Traffic.privateMode) {
+                noticeScope = null;
+                main.postDelayed(pollForegroundNotice, 10_000);
+                return;
+            }
+            workers.execute(() -> {
+                ForegroundApp.State state = foregroundApp.read();
+                main.post(() -> {
+                    if (closed || active != this) return;
+                    showForegroundNotice(state);
+                    main.postDelayed(pollForegroundNotice, Traffic.powerSaving ? 10_000 : NOTICE_REFRESH_MS);
+                });
+            });
+        }
+
+        private void showForegroundNotice(ForegroundApp.State state) {
+            Scope selected = null;
+            long latency = 0;
+            if (state.packageName != null && captureReady && !nativeDead) {
+                for (Scope scope : scopes.values()) {
+                    // A UID shared by packages cannot supply an app-specific measurement or rotation.
+                    if (!scope.uniquePackage || !scope.key.equals(state.packageName)) continue;
+                    latency = Traffic.latestLatency(scope.key);
+                    if (scope.mode == Rules.ALL || latency > 0) selected = scope;
+                    break;
+                }
+            }
+            boolean canRotate = selected != null && canRotateForeground();
+            if (noticeScope == selected && noticeLatency == latency && noticeCanRotate == canRotate
+                    && noticeNeedsAccess == state.needsAccess) return;
+            noticeScope = selected;
+            noticeLatency = latency;
+            noticeCanRotate = canRotate;
+            noticeNeedsAccess = state.needsAccess;
+            getSystemService(NotificationManager.class).notify(NOTICE, notification(Traffic.status));
+        }
+
+        private boolean canRotateForeground() {
+            TorEngine engine = tor;
+            return !nativeDead && networkUp && !networkChanging && !torQueued.get()
+                    && externalTor == null && engine != null && engine.networkReady();
+        }
+
+        private synchronized ExitLatency.Survey measureExitLatency() {
+            BridgeProfile profile = countryProfile;
+            if (profile == null || !canRotateForeground()) return null;
+            long revision = networkRevision;
+            TorEngine engine = tor;
+            return new ExitLatency.Survey(getApplicationContext(), profile,
+                    () -> isCheckCurrent(revision, engine, null));
+        }
+
+        private void rotateFromNotice(Intent intent) {
+            String selected = intent.getStringExtra(ROTATE_TARGET);
+            if (!tokenSalt.equals(intent.getStringExtra(ROTATE_SESSION)) || noticeScope == null
+                    || !noticeScope.key.equals(selected) || !canRotateForeground()) return;
+            rotate(selected, true);
+            noticeLatency = 0;
+            getSystemService(NotificationManager.class).notify(NOTICE, notification(Traffic.status));
+        }
 
         private final class CountryEngine {
             final String country;
@@ -385,7 +589,8 @@ public final class RouteVpn extends VpnService {
                         .addRoute("0.0.0.0", 0).addRoute("::", 0)
                         .addDnsServer("10.231.90.1").addDnsServer("fd74:6f72:1::1");
                 PackageManager pm = getPackageManager();
-                for (Map.Entry<String, Integer> appMode : rules.appModes().entrySet()) {
+                Set<String> browsers = domains.isEmpty() ? Collections.emptySet() : rules.browsers();
+                for (Map.Entry<String, Integer> appMode : routing.appModes(browsers).entrySet()) {
                     String packageName = appMode.getKey();
                     int mode = appMode.getValue();
                     if (mode == Rules.DOMAINS && domains.isEmpty()) continue;
@@ -396,6 +601,8 @@ public final class RouteVpn extends VpnService {
                         Scope previous = scopes.get(app.uid);
                         String label = app.loadLabel(pm).toString();
                         String country = exitCountries.forApp(packageName);
+                        String[] packages = pm.getPackagesForUid(app.uid);
+                        boolean uniquePackage = packages != null && packages.length == 1 && packageName.equals(packages[0]);
                         if (country != null) hasAppCountry = true;
                         if (previous != null) {
                             label = previous.label + " / " + label;
@@ -406,7 +613,7 @@ public final class RouteVpn extends VpnService {
                                 country = CONFLICTING_COUNTRIES;
                             }
                         }
-                        scopes.put(app.uid, new Scope(packageName, label, mode, country));
+                        scopes.put(app.uid, new Scope(packageName, label, mode, country, uniquePackage && previous == null));
                     } catch (PackageManager.NameNotFoundException ignored) {
                         // An app can be uninstalled after it was selected.
                     }
@@ -419,28 +626,58 @@ public final class RouteVpn extends VpnService {
                 synchronized (this) {
                     if (closed) return;
                     server = new LocalServerSocket(relayName);
-                    tun = builder.establish();
-                    if (tun == null) throw new IOException("VPN permission unavailable");
                     setup.delete();
                     File helper = new File(getApplicationInfo().nativeLibraryDir, "libpacket.so");
                     nativeProcess = new ProcessBuilder(helper.getPath(), setup.getAbsolutePath(), relayName)
                             .redirectErrorStream(true).start();
                 }
+                // Wait off the main thread without holding the session lock needed by stopRoutes.
+                awaitHelper();
+                synchronized (this) {
+                    if (closed) return;
+                    // Android replaces the previous TUN on a successful establish().
+                    tun = builder.establish();
+                    if (tun == null) throw new IOException("VPN permission unavailable");
+                }
+                if (active != this) main.post(() -> commitReplacement(this));
+                else startCapture();
+            } catch (IOException | RuntimeException e) {
+                Log.w("TorRoutes", "VPN initialization", e);
+                fail("VPN не запустился");
+            }
+        }
+
+        private void awaitHelper() throws IOException {
+            for (int attempt = 0; attempt < 100; attempt++) {
+                if (closed || !nativeProcess.isAlive()) break;
+                if (setup.exists()) return;
+                SystemClock.sleep(25);
+            }
+            throw new IOException("Packet helper did not open its socket");
+        }
+
+        private void startCapture() {
+            try {
+                if (closed) return;
                 publishStatus();
                 new Thread(this::accept, "routes-relay").start();
                 new Thread(this::watchNative, "routes-packets").start();
                 passTun();
                 if (closed) return;
+                if (!packetStarted.await(6, TimeUnit.SECONDS) || nativeDead) {
+                    throw new IOException("Packet helper did not confirm capture");
+                }
+                if (closed) return;
                 captureReady = true;
                 followNetwork();
-                queueTor(false);
-            } catch (IOException | RuntimeException e) {
-                Log.w("TorRoutes", "VPN initialization", e);
-                if (tun == null) fail("VPN не запустился");
-                else {
-                    nativeDead = true;
-                    status("Сбой запуска · отключи и запусти VPN заново");
-                }
+                if (networkUp) queueTor(false);
+                else publishStatus();
+            } catch (IOException | RuntimeException | InterruptedException e) {
+                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                if (closed) return;
+                Log.w("TorRoutes", "Packet capture initialization", e);
+                nativeDead = true;
+                status("Сбой запуска · отключи и запусти VPN заново");
             }
         }
 
@@ -455,7 +692,11 @@ public final class RouteVpn extends VpnService {
                 Log.w("TorRoutes", "Cannot observe the default network", e);
             }
             reportNetwork(underlying);
-            main.postDelayed(checkPhysicalNetwork, 3_000);
+            main.postDelayed(checkPhysicalNetwork, networkPollDelay());
+        }
+
+        private long networkPollDelay() {
+            return Traffic.powerSaving && networkCallbackRegistered && networkUp ? 15_000 : 3_000;
         }
 
         @SuppressWarnings("deprecation")
@@ -469,11 +710,12 @@ public final class RouteVpn extends VpnService {
                 if (info == null || info.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                         || !info.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                         || !info.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) continue;
+                if (network.equals(direct)) return network;
                 int rank = 0;
                 if (info.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) rank = 3;
                 else if (info.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) rank = 2;
                 else if (info.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) rank = 1;
-                if (rank > bestRank || (rank == bestRank && network.equals(direct))) {
+                if (rank > bestRank) {
                     best = network;
                     bestRank = rank;
                 }
@@ -508,6 +750,7 @@ public final class RouteVpn extends VpnService {
             networkUp = next != null;
             resetCountryEngines(null);
             long revision = ++networkRevision;
+            cancelRecovery();
             if (networkRecovery != null) networkRecovery.cancel(false);
             if (next != null) {
                 networkRecovery = TOR_WORK.schedule(() -> {
@@ -537,7 +780,7 @@ public final class RouteVpn extends VpnService {
         }
 
         void queueTor(boolean requested) {
-            if (closed || nativeDead || !captureReady || !torQueued.compareAndSet(false, true)) return;
+            if (closed || nativeDead || !captureReady || !networkUp || !torQueued.compareAndSet(false, true)) return;
             if (requested) status("Переподключаем Tor…");
             TOR_WORK.execute(() -> {
                 long revision;
@@ -545,14 +788,13 @@ public final class RouteVpn extends VpnService {
                     revision = networkRevision;
                 }
                 try {
-                    if (closed || nativeDead) return;
-                    torRecoveries = 0;
+                    if (closed || nativeDead || !networkUp) return;
                     connectTor();
                 } finally {
                     synchronized (this) {
                         if (networkUp && revision == networkRevision) networkChanging = false;
+                        torQueued.set(false);
                     }
-                    torQueued.set(false);
                     publishStatus();
                 }
             });
@@ -561,26 +803,10 @@ public final class RouteVpn extends VpnService {
         private void connectTor() {
             resetCountryEngines(null);
             Rules.BridgeSettings settings = rules.bridgeSettings();
-            torMethod = settings.mode;
-            if (torMethod != BridgeProfile.ORBOT) closeExternalTor();
+            if (settings.mode != BridgeProfile.ORBOT) closeExternalTor();
             try {
-                switch (torMethod) {
-                    case BridgeProfile.ORBOT:
-                        startExternalTor();
-                        break;
-                    case BridgeProfile.SNOWFLAKE:
-                        startTor(BridgeProfile.snowflake());
-                        break;
-                    case BridgeProfile.CUSTOM:
-                        startTor(BridgeProfile.custom(settings.activeBridges(), settings.active == Rules.BACKUP_BRIDGES), settings);
-                        break;
-                    case BridgeProfile.DIRECT:
-                        startTor(BridgeProfile.direct());
-                        break;
-                    default:
-                        startAutomatic();
-                        break;
-                }
+                if (settings.mode == BridgeProfile.ORBOT) startExternalTor();
+                else startTor(new RecoveryPlan(settings));
             } catch (IllegalArgumentException e) {
                 status("Проверь строки мостов в настройках");
             } catch (IOException e) {
@@ -597,7 +823,7 @@ public final class RouteVpn extends VpnService {
                 closeExternalTor();
                 externalTor = proxy;
                 previous = tor;
-                torAttempt = null;
+                cancelRecovery();
                 tor = null;
             }
             synchronized (rotationLock) {
@@ -660,91 +886,126 @@ public final class RouteVpn extends VpnService {
             }
         }
 
-        private void startAutomatic() throws IOException {
-            try {
-                TorEngine direct = startTor(BridgeProfile.direct());
-                scheduleSnowflake(direct);
-            } catch (IOException e) {
-                if (!closed) startTor(BridgeProfile.snowflake());
+        private void cancelRecovery() {
+            TorAttempt old = torAttempt;
+            torAttempt = null;
+            if (old != null) old.cancelTimer();
+        }
+
+        // The engine callbacks enter the same serial queue as explicit reconnects.
+        // The network revision also invalidates events that were already queued.
+        private final class TorAttempt {
+            final RecoveryPlan plan;
+            final long revision = networkRevision;
+            final TorEngine engine;
+            volatile ScheduledFuture<?> timer;
+            long readyAt;
+            boolean stable;
+            boolean retrying;
+            boolean recorded;
+
+            TorAttempt(RecoveryPlan plan, BridgeProfile profile) {
+                this.plan = plan;
+                engine = new TorEngine(RouteVpn.this, profile,
+                        (text, ready) -> TOR_WORK.execute(() -> progress(text, ready)),
+                        () -> TOR_WORK.execute(() -> failed(false)));
+            }
+
+            boolean current() {
+                return !closed && !nativeDead && networkUp && revision == networkRevision
+                        && torAttempt == this && tor == engine;
+            }
+
+            void cancelTimer() {
+                ScheduledFuture<?> pending = timer;
+                if (pending != null) pending.cancel(false);
+                timer = null;
+            }
+
+            void armDeadline() {
+                if (!current() || timer != null) return;
+                timer = TOR_WORK.schedule(() -> {
+                    if (!current()) return;
+                    timer = null;
+                    if (!engine.networkReady()) failed(true);
+                }, plan.deadlineSeconds(), TimeUnit.SECONDS);
+            }
+
+            void progress(String text, boolean ready) {
+                if (!current()) return;
+                if (ready && engine.networkReady()) {
+                    cancelTimer();
+                    retrying = false;
+                    if (readyAt == 0) readyAt = SystemClock.elapsedRealtime();
+                    if (!recorded && plan.selected.mode == BridgeProfile.CUSTOM) {
+                        recorded = true;
+                        rules.recordBridgeSuccess(plan.attempted());
+                    }
+                } else {
+                    if (retrying || ready) return;
+                    if (readyAt != 0 && SystemClock.elapsedRealtime() - readyAt >= 60_000) stable = true;
+                    readyAt = 0;
+                    armDeadline();
+                }
+                status(text);
+            }
+
+            void failed(boolean stalled) {
+                if (!current() || retrying || engine.networkReady()) return;
+                cancelTimer();
+                retrying = true;
+                if (readyAt != 0 && SystemClock.elapsedRealtime() - readyAt >= 60_000) stable = true;
+                int delay = plan.retrySeconds(stalled, stable);
+                Diagnostics.event("Tor", stalled ? "Истекло время построения цепочки" : "Запуск или работа Tor прерваны");
+                if (delay > 0) status("Повтор Tor через " + delay + " с");
+                timer = TOR_WORK.schedule(() -> {
+                    if (!current() || torQueued.get() || networkChanging || engine.networkReady()) return;
+                    if (!plan.unchanged(rules.bridgeSettings())) {
+                        queueTor(true);
+                        return;
+                    }
+                    RecoveryPlan next = plan.retry(stable);
+                    if (next.profile != plan.profile) {
+                        Diagnostics.event("Tor", next.profile == Rules.BACKUP_BRIDGES
+                                ? "Переход на запасные мосты" : "Возврат на основные мосты");
+                    }
+                    try {
+                        startTor(next);
+                    } catch (IllegalArgumentException e) {
+                        status("Проверь строки мостов в настройках");
+                    }
+                }, delay, TimeUnit.SECONDS);
             }
         }
 
-        private void scheduleSnowflake(TorEngine direct) {
-            TOR_WORK.schedule(() -> {
-                if (closed || nativeDead || tor != direct || direct.networkReady()) return;
-                if (!networkUp) {
-                    scheduleSnowflake(direct);
-                    return;
-                }
-                try {
-                    startTor(BridgeProfile.snowflake());
-                } catch (IOException e) {
-                    Log.w("TorRoutes", "Snowflake initialization failed", e);
-                    status("Snowflake не запустился · можно переподключить");
-                }
-            }, 22, TimeUnit.SECONDS);
-        }
-
-        private TorEngine startTor(BridgeProfile profile) throws IOException {
-            return startTor(profile, null);
-        }
-
-        private TorEngine startTor(BridgeProfile profile, Rules.BridgeSettings manual) throws IOException {
-            Object attempt = new Object();
-            AtomicBoolean recorded = new AtomicBoolean();
-            TorEngine engine = new TorEngine(RouteVpn.this, profile, (text, ready) -> {
-                if (closed || nativeDead || torAttempt != attempt) return;
-                if (manual != null && ready && recorded.compareAndSet(false, true)) {
-                    rules.recordBridgeSuccess(manual);
-                }
-                status(text);
-            }, () -> recoverTor(profile, manual, attempt));
+        private void startTor(RecoveryPlan plan) {
+            BridgeProfile profile = plan.bridge();
+            TorAttempt attempt = new TorAttempt(plan, profile);
             TorEngine previous;
             synchronized (this) {
-                if (closed || nativeDead) return engine;
+                if (closed || nativeDead || !networkUp || attempt.revision != networkRevision) return;
                 previous = tor;
+                cancelRecovery();
                 torAttempt = attempt;
-                tor = engine;
+                tor = attempt.engine;
                 resetCountryEngines(profile);
             }
             synchronized (rotationLock) {
                 if (!closed) Traffic.clearTorHistory();
             }
-            if (previous != null) {
-                previous.close();
-                previous.awaitExit();
-            }
-            status("Tor · " + profile.label + " · 0%");
-            engine.start();
-            if (!profile.lines.isEmpty()) {
-                TOR_WORK.schedule(() -> {
-                    if (!closed && !nativeDead && tor == engine && !engine.networkReady() && networkUp) {
-                        status("Tor · " + profile.label + " · подключение затянулось");
-                    }
-                }, 90, TimeUnit.SECONDS);
-            }
-            return engine;
-        }
-
-        private void recoverTor(BridgeProfile profile, Rules.BridgeSettings manual, Object attempt) {
-            TOR_WORK.schedule(() -> {
-                if (closed || nativeDead || torAttempt != attempt || torRecoveries >= 2) return;
-                if (!networkUp) {
-                    recoverTor(profile, manual, attempt);
-                    return;
+            try {
+                if (previous != null) {
+                    previous.close();
+                    previous.awaitExit();
                 }
-                torRecoveries++;
-                status("Восстанавливаем Tor…");
-                try {
-                    BridgeProfile next = profile.lines.isEmpty() && torMethod == BridgeProfile.AUTO
-                            ? BridgeProfile.snowflake() : profile;
-                    startTor(next, manual);
-                } catch (IOException e) {
-                    Log.w("TorRoutes", "Tor recovery failed", e);
-                    status("Tor не запустился · можно переподключить");
-                    recoverTor(profile, manual, torAttempt);
-                }
-            }, 3, TimeUnit.SECONDS);
+                if (!attempt.current()) return;
+                status("Tor · " + profile.label + " · 0%");
+                attempt.engine.start();
+                attempt.armDeadline();
+            } catch (IOException | RuntimeException e) {
+                Diagnostics.failure("Tor", "Ошибка запуска клиента", e);
+                attempt.failed(false);
+            }
         }
 
         private synchronized void resetCountryEngines(BridgeProfile profile) {
@@ -854,6 +1115,7 @@ public final class RouteVpn extends VpnService {
             try (BufferedReader lines = new BufferedReader(new InputStreamReader(nativeProcess.getInputStream()))) {
                 for (String line; !closed && (line = lines.readLine()) != null;) {
                     if ("READY".equals(line)) {
+                        packetStarted.countDown();
                         Diagnostics.event("VPN", "Перехват пакетов запущен");
                     } else {
                         Diagnostics.event("VPN", "Предупреждение обработчика пакетов");
@@ -864,6 +1126,7 @@ public final class RouteVpn extends VpnService {
             }
             if (!closed) {
                 nativeDead = true;
+                packetStarted.countDown();
                 status("Перехват трафика остановился · перезапусти VPN");
             }
         }
@@ -904,8 +1167,7 @@ public final class RouteVpn extends VpnService {
                 Scope scope = connectionScope(source, sourcePort, destination, port);
                 String name = host.isEmpty() ? fields[2] : host;
                 String site = Rules.matchingDomain(domains, host);
-                boolean useTor = scope.mode == Rules.ALL || host.isEmpty() ||
-                        host.endsWith(".onion") || site != null;
+                boolean useTor = RouteReason.useTor(scope.mode, host, site);
                 route = useTor ? "Tor" : "Напрямую";
                 client.setSoTimeout(0);
                 if (!scope.streams.tryAcquire()) {
@@ -938,17 +1200,16 @@ public final class RouteVpn extends VpnService {
             }
         }
 
-        void rotate(String selected, boolean app) {
-            if (externalTor != null) return;
-            if (app) {
-                boolean included = false;
-                for (Scope scope : scopes.values()) {
-                    if (Rules.ownsApp(scope.key, selected)) included = true;
-                }
-                if (!included) return;
-            } else if (!domains.contains(selected)) {
-                return;
+        boolean hasActiveRule(String key, boolean app) {
+            if (!app) return domains.contains(key);
+            for (Scope scope : scopes.values()) {
+                if (Rules.ownsApp(scope.key, key)) return true;
             }
+            return false;
+        }
+
+        void rotate(String selected, boolean app) {
+            if (externalTor != null || !hasActiveRule(selected, app)) return;
 
             ArrayList<TorFlow> affected = new ArrayList<>();
             synchronized (rotationLock) {
@@ -974,7 +1235,7 @@ public final class RouteVpn extends VpnService {
         }
 
         private boolean matchesRoute(String selected, boolean app, String owner, String host) {
-            return app ? Rules.ownsApp(owner, selected) : Rules.matchesDomain(selected, host);
+            return app ? Rules.ownsApp(owner, selected) : selected.equals(Rules.matchingDomain(domains, host));
         }
 
         private Rotation currentRotation(Scope scope, String name) {
@@ -983,19 +1244,32 @@ public final class RouteVpn extends VpnService {
                 Rotation candidate = appRotations.get(packageName);
                 if (candidate != null && (latest == null || latest.number < candidate.number)) latest = candidate;
             }
-            for (Map.Entry<String, Rotation> site : siteRotations.entrySet()) {
-                Rotation candidate = site.getValue();
-                if (Rules.matchesDomain(site.getKey(), name) &&
-                        (latest == null || latest.number < candidate.number)) latest = candidate;
-            }
+            Rotation site = siteRotations.get(Rules.matchingDomain(domains, name));
+            if (site != null && (latest == null || latest.number < site.number)) latest = site;
             return latest;
         }
 
-        private TorEngine.RouteReport reportFor(Scope scope, String name, Rotation rotation, TorEngine engine) {
+        private void record(Scope scope, String name, boolean viaTor, String country,
+                            String exitIp, String message, RouteProblem problem) {
+            if (Traffic.privateMode || closed) return;
+            String site = Rules.matchingDomain(domains, name);
+            RouteReason why = RouteReason.from(viaTor, scope == unknown, scope.mode, name, site,
+                    scope.country, exitCountries.forSite(site));
+            Traffic.put(new Traffic.Entry(scope.key, scope.label, name, viaTor, country, exitIp, message, problem, why));
+        }
+
+        private void problem(Scope scope, String name, RouteProblem reason) {
+            if (closed || networkChanging) return;
+            record(scope, name, true, null, null, null, reason);
+        }
+
+        private TorEngine.RouteReport reportFor(TorFlow flow, Rotation rotation, TorEngine engine) {
+            Scope scope = flow.scope;
+            String name = flow.name;
             return (country, exitIp, message) -> {
                 synchronized (rotationLock) {
-                    if (!closed && !networkChanging && tor == engine && currentRotation(scope, name) == rotation) {
-                        Traffic.put(new Traffic.Entry(scope.key, scope.label, name, true, country, exitIp, message));
+                    if (!closed && !networkChanging && !flow.failedOpening && tor == engine && currentRotation(scope, name) == rotation) {
+                        record(scope, name, true, country, exitIp, message, null);
                     }
                 }
             };
@@ -1040,14 +1314,18 @@ public final class RouteVpn extends VpnService {
                 choice = rotation == null ? null : rotation.choices.computeIfAbsent(key, k -> new ExitChoice());
                 torFlows.add(flow);
             }
-            TorEngine.RouteReport report = reportFor(scope, name, rotation, engine);
+            TorEngine.RouteReport report = reportFor(flow, rotation, engine);
+            boolean opened = false;
             try {
-                if (engine == null) {
-                    report.show(null, null, "Tor запускается");
+                if (engine == null || !engine.running()) {
+                    problem(scope, name, RouteProblem.PENDING);
                     Diagnostics.event("Tor", "TCP ожидает запуска Tor");
                     return;
                 }
-                if (!scope.openingTor.tryAcquire()) return;
+                if (!scope.openingTor.tryAcquire()) {
+                    problem(scope, name, RouteProblem.BUSY);
+                    return;
+                }
                 LocalSocket remote;
                 try {
                     String pending = rotation == null ? "Ожидаем выходной узел" : "Подбираем новый выход";
@@ -1064,11 +1342,20 @@ public final class RouteVpn extends VpnService {
                 } finally {
                     scope.openingTor.release();
                 }
+                opened = true;
                 Diagnostics.event("Tor", "TCP-соединение через встроенный Tor открыто");
-                bridge(client, remote, remote.getInputStream(), remote.getOutputStream(), remote::shutdownOutput);
+                bridge(scope, client, remote, remote.getInputStream(), remote.getOutputStream(), remote::shutdownOutput);
             } catch (IOException e) {
-                if (engine != null) report.show(null, null,
-                        engine.networkReady() ? "Соединение Tor не открылось" : "Tor подключается");
+                if (opened) {
+                    if (!closed) Diagnostics.failure("Tor", "Передача завершилась после открытия TCP", e);
+                    return;
+                }
+                synchronized (rotationLock) {
+                    flow.failedOpening = true;
+                    if (engine != null && tor == engine && currentRotation(scope, name) == rotation) {
+                        problem(scope, name, engine.networkReady() ? RouteProblem.opening(e) : RouteProblem.PENDING);
+                    }
+                }
                 throw e;
             } finally {
                 synchronized (rotationLock) {
@@ -1079,7 +1366,7 @@ public final class RouteVpn extends VpnService {
         }
 
         private void reportUncertainCountry(Scope scope, String name, String message) {
-            Traffic.put(new Traffic.Entry(scope.key, scope.label, name, true, null, null, message));
+            record(scope, name, true, null, null, message, null);
             Diagnostics.event("Tor", message);
         }
 
@@ -1095,22 +1382,29 @@ public final class RouteVpn extends VpnService {
             }
             TorEngine.RouteReport report = (code, exitIp, message) -> {
                 synchronized (rotationLock) {
-                    if (!closed && !networkChanging && countryRevision == revision
+                    if (!closed && !networkChanging && !flow.failedOpening && countryRevision == revision
                             && currentRotation(scope, name) == rotation) {
-                        Traffic.put(new Traffic.Entry(scope.key, scope.label, name, true, code, exitIp, message));
+                        record(scope, name, true, code, exitIp, message, null);
                     }
                 }
             };
             CountryEngine slot = null;
+            boolean opened = false;
             try {
                 if (externalTor != null) {
                     report.show(null, null, "Выбор страны доступен во встроенном Tor");
                     return;
                 }
-                if (!scope.openingTor.tryAcquire()) return;
+                if (!scope.openingTor.tryAcquire()) {
+                    problem(scope, name, RouteProblem.BUSY);
+                    return;
+                }
                 LocalSocket remote;
                 try {
-                    if (!openingCountry.tryAcquire()) return;
+                    if (!openingCountry.tryAcquire()) {
+                        problem(scope, name, RouteProblem.BUSY);
+                        return;
+                    }
                     try {
                         slot = acquireCountry(country);
                         long started = SystemClock.elapsedRealtime();
@@ -1125,26 +1419,41 @@ public final class RouteVpn extends VpnService {
                                 SystemClock.sleep(200);
                             }
                         }
-                        String isolation = token(scope.key + "|country|" + country + "|" + name);
+                        String route = scope.key + "|country|" + country + "|" + name;
+                        String isolation = token(rotation == null ? route : route + "|rotation|" + rotation.number);
                         TorEngine.Target target = new TorEngine.Target(name, report, false);
                         remote = slot.engine.connectCountryTarget(target, isolation, ip, host, port,
                                 COUNTRY_OPEN_TIMEOUT_MS, flow);
                         if (slot.retired || countryRevision != revision) throw new EOFException("Country router changed");
                         flow.check();
-                        Traffic.measure(scope.key, name, SystemClock.elapsedRealtime() - started);
+                        synchronized (rotationLock) {
+                            if (!closed && !networkChanging && countryRevision == revision
+                                    && currentRotation(scope, name) == rotation) {
+                                Traffic.measure(scope.key, name, SystemClock.elapsedRealtime() - started);
+                            }
+                        }
                     } finally {
                         openingCountry.release();
                     }
                 } finally {
                     scope.openingTor.release();
                 }
+                opened = true;
                 Diagnostics.event("Tor", "Подтверждён TCP-выход в стране " + country);
-                bridge(client, remote, remote.getInputStream(), remote.getOutputStream(), remote::shutdownOutput);
+                bridge(scope, client, remote, remote.getInputStream(), remote.getOutputStream(), remote::shutdownOutput);
             } catch (IOException e) {
-                String detail = slot != null && !slot.retired && !slot.engine.networkReady()
-                        ? "Выход " + country + " · строим цепочку"
-                        : "Выход " + country + " недоступен";
-                report.show(null, null, detail);
+                if (opened) {
+                    if (!closed) Diagnostics.failure("Tor", "Передача завершилась после открытия TCP", e);
+                    return;
+                }
+                synchronized (rotationLock) {
+                    flow.failedOpening = true;
+                    if (countryRevision == revision && currentRotation(scope, name) == rotation) {
+                        RouteProblem issue = RouteProblem.opening(e);
+                        problem(scope, name, slot == null || slot.retired || !slot.engine.networkReady()
+                                ? RouteProblem.COUNTRY : issue);
+                    }
+                }
                 throw e;
             } finally {
                 synchronized (rotationLock) {
@@ -1159,9 +1468,13 @@ public final class RouteVpn extends VpnService {
                                         String name, String ip, String host, int port) throws IOException {
             if (!proxy.verified) {
                 Diagnostics.event("Orbot", "TCP закрыт до проверки подключения Orbot");
+                if (isCurrent(proxy)) problem(scope, name, RouteProblem.ORBOT);
                 return;
             }
-            if (!scope.openingTor.tryAcquire()) return;
+            if (!scope.openingTor.tryAcquire()) {
+                problem(scope, name, RouteProblem.BUSY);
+                return;
+            }
             Socket remote;
             try {
                 long started = SystemClock.elapsedRealtime();
@@ -1171,18 +1484,22 @@ public final class RouteVpn extends VpnService {
                 synchronized (rotationLock) {
                     if (!networkChanging && isCurrent(proxy)) {
                         Traffic.measure(scope.key, name, SystemClock.elapsedRealtime() - started);
-                        Traffic.put(new Traffic.Entry(scope.key, scope.label, name, true, null, null, "Через Orbot"));
+                    record(scope, name, true, null, null, "Через Orbot", null);
                     }
                 }
             } catch (ExternalTor.ProxyUnavailable e) {
+                if (isCurrent(proxy)) problem(scope, name, RouteProblem.ORBOT);
                 if (proxy.invalidate() && isCurrent(proxy)) verifyExternalTor(proxy);
+                throw e;
+            } catch (IOException e) {
+                if (isCurrent(proxy)) problem(scope, name, RouteProblem.opening(e));
                 throw e;
             } finally {
                 scope.openingTor.release();
             }
             try {
                 Diagnostics.event("Orbot", "TCP-соединение через Orbot открыто");
-                bridge(client, remote, remote.getInputStream(), remote.getOutputStream(), remote::shutdownOutput);
+                bridge(scope, client, remote, remote.getInputStream(), remote.getOutputStream(), remote::shutdownOutput);
             } finally {
                 proxy.release(remote);
             }
@@ -1294,8 +1611,11 @@ public final class RouteVpn extends VpnService {
                     remote.connect(new InetSocketAddress(address, port), 3500);
                     connected = true;
                     Diagnostics.event("Напрямую", "TCP-соединение открыто");
-                    Traffic.put(new Traffic.Entry(scope.key, scope.label, host, false, null, null, null));
-                    bridge(client, remote, remote.getInputStream(), remote.getOutputStream(), remote::shutdownOutput);
+                    synchronized (this) {
+                        if (closed || revision != networkRevision) return;
+                        record(scope, host, false, null, null, null, null);
+                    }
+                    bridge(scope, client, remote, remote.getInputStream(), remote.getOutputStream(), remote::shutdownOutput);
                     return;
                 } catch (IOException e) {
                     if (connected) throw e;
@@ -1307,37 +1627,37 @@ public final class RouteVpn extends VpnService {
             throw last;
         }
 
-        private void bridge(LocalSocket client, Closeable remote, InputStream fromRemote, OutputStream toRemote,
+        private void bridge(Scope scope, LocalSocket client, Closeable remote, InputStream fromRemote, OutputStream toRemote,
                             Shutdown shutdown) throws IOException {
             OutputStream toClient = client.getOutputStream();
             toClient.write(1);
             workers.execute(() -> {
                 try {
-                    TorEngine.transfer(client.getInputStream(), toRemote);
+                    usage.transfer(client.getInputStream(), toRemote, scope.key, scope.label, true);
                     shutdown.run();
                 } catch (IOException e) {
                     TorEngine.closeQuietly(remote);
                 }
             });
-            TorEngine.transfer(fromRemote, toClient);
+            usage.transfer(fromRemote, toClient, scope.key, scope.label, false);
             client.shutdownOutput();
         }
 
         private final AtomicBoolean checkingConnection = new AtomicBoolean();
 
-        private CompletableFuture<ConnectionCheck.Result> checkConnection() {
+        private CompletableFuture<ConnectionCheck.Result> checkConnection(Consumer<ConnectionCheck.Stage> onStage) {
             CompletableFuture<ConnectionCheck.Result> result = new CompletableFuture<>();
             if (!checkingConnection.compareAndSet(false, true)) {
-                result.complete(new ConnectionCheck.Result(Traffic.status, "идёт проверка", "повтори после её завершения"));
+                result.complete(connectionCheckResult("идёт проверка", "повтори после её завершения"));
                 return result;
             }
             try {
                 workers.execute(() -> {
                     try {
-                        result.complete(probeConnection());
+                        result.complete(probeConnection(onStage));
                     } catch (RuntimeException e) {
                         Diagnostics.failure("Проверка", "Ошибка проверки VPN", e);
-                        result.complete(new ConnectionCheck.Result(Traffic.status, "проверка прервана", "попробуй ещё раз"));
+                        result.complete(connectionCheckResult("проверка прервана", "попробуй ещё раз"));
                     } finally {
                         checkingConnection.set(false);
                     }
@@ -1349,23 +1669,50 @@ public final class RouteVpn extends VpnService {
             return result;
         }
 
-        private ConnectionCheck.Result probeConnection() {
-            if (closed || !captureReady || nativeDead) {
-                return new ConnectionCheck.Result(Traffic.status, "ожидает перехвата трафика", "пропущен");
+        private String fetchReleases() throws IOException {
+            long revision = networkRevision;
+            TorEngine engine = tor;
+            ExternalTor proxy = externalTor;
+            if (!isCheckCurrent(revision, engine, proxy) || torQueued.get()) throw new IOException("Connection changed");
+            String isolation = token("veil-releases");
+            String result;
+            if (proxy != null) {
+                Socket socket = proxy.open(isolation, "", ReleaseCheck.HOST, 443, 12_000);
+                try { result = ReleaseCheck.fetch(socket); }
+                finally { proxy.release(socket); }
+            } else {
+                if (engine == null || !engine.networkReady()) throw new IOException("Tor not ready");
+                TorEngine.Target target = new TorEngine.Target(ReleaseCheck.HOST, (a, b, c) -> {}, false);
+                LocalSocket upstream = engine.connectTarget(target, isolation, "", ReleaseCheck.HOST, 443,
+                        12_000, s -> { if (closed) throw new IOException("Session closed"); });
+                try {
+                    if (!register(upstream)) throw new IOException("Session closed");
+                    result = TorCheck.withSocket(upstream, workers, ReleaseCheck::fetch);
+                } finally { release(upstream); }
             }
+            if (!isCheckCurrent(revision, engine, proxy)) throw new IOException("Connection changed");
+            return result;
+        }
+
+        private ConnectionCheck.Result probeConnection(Consumer<ConnectionCheck.Stage> onStage) {
+            if (closed || !captureReady || nativeDead) {
+                return connectionCheckResult("ожидает перехвата трафика", "пропущен");
+            }
+            onStage.accept(ConnectionCheck.Stage.TOR);
             long revision;
             synchronized (this) {
-                if (!networkUp) return new ConnectionCheck.Result("включён", "ожидает сеть", "пропущен");
-                if (networkChanging) return new ConnectionCheck.Result("включён", "восстанавливается после смены сети", "пропущен");
+                if (!networkUp) return connectionCheckResult("ожидает сеть", "пропущен");
+                if (networkChanging) return connectionCheckResult("восстанавливается после смены сети", "пропущен");
                 revision = networkRevision;
             }
             TorEngine engine = tor;
             ExternalTor proxy = externalTor;
             String torState = proxy == null ? "цепочка готова" : "проверяем Orbot";
             if (torQueued.get() || (proxy == null && (engine == null || !engine.networkReady()))) {
-                return new ConnectionCheck.Result("включён", Traffic.status, "цепочка ещё не готова");
+                return connectionCheckResult(Traffic.status, "цепочка ещё не готова");
             }
             try {
+                onStage.accept(ConnectionCheck.Stage.REQUEST);
                 String isolation = token("connection-check");
                 if (proxy != null) {
                     proxy.verify(isolation);
@@ -1381,18 +1728,24 @@ public final class RouteVpn extends VpnService {
                     }
                 }
                 if (!isCheckCurrent(revision, engine, proxy)) {
-                    return new ConnectionCheck.Result(Traffic.status, "состояние изменилось", "повтори проверку");
+                    return connectionCheckResult("состояние изменилось", "повтори проверку");
                 }
                 Diagnostics.event("Проверка", "Tor Project подтвердил выход через Tor");
                 return new ConnectionCheck.Result("включён", proxy == null ? torState : "Orbot подключён", "Tor Project подтвердил выход");
             } catch (IOException e) {
                 if (!isCheckCurrent(revision, engine, proxy)) {
-                    return new ConnectionCheck.Result(Traffic.status, "состояние изменилось", "повтори проверку");
+                    return connectionCheckResult("состояние изменилось", "повтори проверку");
                 }
                 Diagnostics.failure("Проверка", "Tor Project не подтвердил выход", e);
                 String reason = e instanceof SocketTimeoutException ? "истекло время ожидания" : "Tor-выход не подтверждён";
-                return new ConnectionCheck.Result(Traffic.status, torState, reason);
+                return connectionCheckResult(torState, reason);
             }
+        }
+
+        private ConnectionCheck.Result connectionCheckResult(String torState, String requestState) {
+            String vpnState = closed || active != this ? "выключен"
+                    : captureReady && !nativeDead ? "включён" : Traffic.status;
+            return new ConnectionCheck.Result(vpnState, torState, requestState);
         }
 
         private synchronized boolean isCheckCurrent(long revision, TorEngine engine, ExternalTor proxy) {
@@ -1412,6 +1765,11 @@ public final class RouteVpn extends VpnService {
         private void fail(String text) {
             main.post(() -> {
                 if (active == this) stopRoutes(text);
+                else if (replacement == this) {
+                    replacement = null;
+                    close();
+                    Toast.makeText(AppLanguage.wrap(RouteVpn.this), R.string.apply_failed, Toast.LENGTH_LONG).show();
+                }
             });
         }
 
@@ -1423,12 +1781,12 @@ public final class RouteVpn extends VpnService {
         private void publishStatus() {
             main.post(() -> {
                 if (active != this || closed) return;
-                String text = torMessage;
+                String text = nativeDead ? "Перехват трафика остановился · перезапусти VPN" : torMessage;
                 if (!nativeDead && !networkUp) text = "Ожидаем Wi-Fi или мобильную сеть…";
                 else if (!nativeDead && networkChanging) text = "Смена сети · восстанавливаем Tor…";
-                Traffic.canReconnect = captureReady && !nativeDead && !torQueued.get();
+                Traffic.canReconnect = captureReady && !nativeDead && networkUp && !networkChanging && !torQueued.get();
                 boolean changed = !Traffic.status.equals(text);
-                Traffic.updateVpn(true, tun != null, text);
+                Traffic.updateVpn(true, captureReady && !nativeDead, text);
                 if (changed) {
                     getSystemService(NotificationManager.class).notify(NOTICE, notification(text));
                 }
@@ -1437,8 +1795,11 @@ public final class RouteVpn extends VpnService {
 
         @Override public synchronized void close() {
             closed = true;
+            cancelRecovery();
+            packetStarted.countDown();
             resetCountryEngines(null);
             main.removeCallbacks(checkPhysicalNetwork);
+            main.removeCallbacks(pollForegroundNotice);
             if (networkRecovery != null) networkRecovery.cancel(false);
             closeExternalTor();
             if (nativeProcess != null) nativeProcess.destroy();
@@ -1474,4 +1835,5 @@ public final class RouteVpn extends VpnService {
             setup.delete();
         }
     }
+
 }

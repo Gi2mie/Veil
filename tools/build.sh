@@ -9,7 +9,7 @@ platform=${ANDROID_PLATFORM_JAR:-"$android_sdk/platforms/android-35/android.jar"
 go_cmd=${TORROUTES_GO:-go}
 ndk=${ANDROID_NDK_ROOT:-"$android_sdk/ndk/28.2.13676358"}
 llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-output=${1:-"$project/Veil-1.2.2.apk"}
+output=${1:-"$project/Veil-1.2.3-build21.apk"}
 tor_version=0.4.9.17.1
 geo_version=0.4.9.16-1
 work="$build/work"
@@ -59,6 +59,7 @@ for abi in "${abis[@]}"; do
     fi
 done
 cp "$project"/licenses/*.txt "$work/package/assets/notices/"
+cp "$project/CHANGELOG.md" "$work/package/assets/CHANGELOG.md"
 
 (
     cd "$project/native"

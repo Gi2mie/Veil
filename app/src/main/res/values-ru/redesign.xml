@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_theme">Тема оформления</string>
+    <string name="theme_veil">Вуаль</string>
+    <string name="theme_dusk">Сумрак</string>
+    <string name="home_connection_path">Схема подключения</string>
+    <string name="home_device">Устройство</string>
+    <string name="home_tor">Tor</string>
+    <string name="home_destination">Назначение</string>
+    <string name="home_connect">Подключить</string>
+    <string name="home_rules">Правила VPN</string>
+    <string name="home_connect_prompt">Нажми, чтобы подключиться</string>
+    <plurals name="home_app_count">
+        <item quantity="one">%d приложение</item>
+        <item quantity="few">%d приложения</item>
+        <item quantity="many">%d приложений</item>
+        <item quantity="other">%d приложения</item>
+    </plurals>
+    <plurals name="home_site_count">
+        <item quantity="one">%d сайт</item>
+        <item quantity="few">%d сайта</item>
+        <item quantity="many">%d сайтов</item>
+        <item quantity="other">%d сайта</item>
+    </plurals>
+</resources>

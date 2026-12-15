@@ -1,0 +1,7 @@
+<resources>
+    <string name="rule_edit_short">编辑</string>
+    <string name="rule_delete_short">删除</string>
+    <string name="rule_country_short">国家</string>
+    <string name="rule_rotate_short">更新</string>
+    <string name="rule_open_short">打开</string>
+</resources>
