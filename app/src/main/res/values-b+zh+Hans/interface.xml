@@ -46,4 +46,13 @@
     <string name="update_limited">GitHub 请求受限，请稍后重试。</string>
     <string name="update_error">无法检查更新。请重试或打开 GitHub 发布页。</string>
     <string name="notes_failed">无法打开更新日志。</string>
+    <string name="legal_title">法律信息</string>
+    <string name="legal_intro">Veil 是一款使用 Tor™ 网络的独立应用。</string>
+    <string name="legal_independent">Veil 与 The Tor Project 没有关联，也未获得 The Tor Project 的官方认可或赞助。</string>
+    <string name="legal_trademark">Tor 是 The Tor Project 的商标。保留该商标的所有权利。</string>
+    <string name="legal_licenses">第三方组件许可证</string>
+    <string name="licenses_title">许可证</string>
+    <string name="licenses_search">按名称或版本搜索</string>
+    <string name="licenses_failed">无法打开许可证，请重试。</string>
+    <string name="legal_back">返回</string>
 </resources>

@@ -9,7 +9,7 @@ platform=${ANDROID_PLATFORM_JAR:-"$android_sdk/platforms/android-35/android.jar"
 go_cmd=${TORROUTES_GO:-go}
 ndk=${ANDROID_NDK_ROOT:-"$android_sdk/ndk/28.2.13676358"}
 llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-output=${1:-"$project/Veil-1.2.3-build21.apk"}
+output=${1:-"$project/Veil-1.2.3-build22.apk"}
 tor_version=0.4.9.17.1
 geo_version=0.4.9.16-1
 work="$build/work"
@@ -39,8 +39,6 @@ if [[ -n "$previous" ]]; then
     done
     unzip -p "$previous" assets/geoip > "$work/package/assets/geoip"
     unzip -p "$previous" assets/geoip6 > "$work/package/assets/geoip6"
-    unzip -p "$previous" assets/notices/lyrebird-dependencies.txt \
-        > "$work/package/assets/notices/lyrebird-dependencies.txt"
 else
     geo="$build/cache/tor-geoipdb_$geo_version.deb"
     download "https://deb.debian.org/debian/pool/main/t/tor/tor-geoipdb_${geo_version}_all.deb" \
@@ -58,7 +56,7 @@ for abi in "${abis[@]}"; do
         unzip -p "$aar" "jni/$abi/libtor.so" > "$target"
     fi
 done
-cp "$project"/licenses/*.txt "$work/package/assets/notices/"
+java -Dfile.encoding=UTF-8 "$project/tools/PrepareNotices.java" "$project" "$work/package/assets/notices"
 cp "$project/CHANGELOG.md" "$work/package/assets/CHANGELOG.md"
 
 (
@@ -95,17 +93,6 @@ cp "$project/CHANGELOG.md" "$work/package/assets/CHANGELOG.md"
     fi
     wait "$armv7_pid"
 )
-
-if [[ -z "$previous" ]]; then
-    (
-        cd "$project/transport/vendor"
-        find . -type f \( -name LICENSE -o -name LICENSE.txt -o -name LICENSE.md -o -name COPYING -o -name NOTICE \) \
-            -print0 | sort -z | while IFS= read -r -d '' notice; do
-                printf '\n--- %s ---\n' "$notice"
-                cat "$notice"
-            done
-    ) > "$work/package/assets/notices/lyrebird-dependencies.txt"
-fi
 
 "$tools/aapt2" compile --dir "$project/app/src/main/res" -o "$work/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$project/app/src/main/AndroidManifest.xml" \

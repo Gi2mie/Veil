@@ -84,6 +84,8 @@ New-Item -ItemType Directory -Force -Path $generated, $classes, $dex, $native, (
 
 try {
     $app = Join-Path $project 'app/src/main'
+    $notices = Join-Path $work 'notices'
+    Invoke-BuildStep $java @('-Dfile.encoding=UTF-8', (Join-Path $project 'tools/PrepareNotices.java'), $project, $notices)
     $manifest = Join-Path $app 'AndroidManifest.xml'
     if ($SideBySide) {
         $testManifest = (Get-Content -LiteralPath $manifest -Raw).Replace('package="net.torroutes.app"', 'package="net.torroutes.app.test"')
@@ -140,8 +142,11 @@ try {
         try {
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apkZip, (Join-Path $dex 'classes.dex'), 'classes.dex') | Out-Null
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apkZip, (Join-Path $project 'CHANGELOG.md'), 'assets/CHANGELOG.md') | Out-Null
+            foreach ($notice in Get-ChildItem -LiteralPath $notices -File) {
+                [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apkZip, $notice.FullName, ('assets/notices/' + $notice.Name)) | Out-Null
+            }
             foreach ($entry in $originalZip.Entries) {
-                if ($entry.FullName -eq 'assets/CHANGELOG.md') { continue }
+                if ($entry.FullName -eq 'assets/CHANGELOG.md' -or $entry.FullName.StartsWith('assets/notices/')) { continue }
                 if ($entry.Name -eq '' -or $entry.FullName -notmatch '^(lib/|assets/)') { continue }
                 if ($replacements.ContainsKey($entry.FullName) -or $entry.FullName -eq $armTor) { continue }
                 Copy-ApkEntry $entry $apkZip $entry.FullName

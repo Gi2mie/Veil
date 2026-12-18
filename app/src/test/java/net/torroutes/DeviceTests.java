@@ -250,7 +250,24 @@ public final class DeviceTests {
         return ReleaseCheck.http(new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)));
     }
 
+    private static void noticeTests() throws Exception {
+        NoticeCatalog.Entry entry = new NoticeCatalog.Entry("TOr\t0.4.9.17\ttor.txt,tor-android.txt");
+        check(entry.matches(" tor ") && entry.matches("0.4.9") && entry.matches(""), "notice search by name or version");
+        check(!entry.matches("missing") && entry.files.length == 2, "unrelated search hides a multi-file notice");
+        rejected(() -> new NoticeCatalog.Entry("x\t1\t../other.txt"), "invalid notice path");
+        rejected(() -> new NoticeCatalog.Entry("x\t1\tfile.txt,"), "empty notice path");
+        rejected(() -> new NoticeCatalog.Entry("bad row"), "malformed notice row");
+        java.util.List<String> chunks = new java.util.ArrayList<>();
+        StringBuilder original = new StringBuilder();
+        for (int i = 0; i < 9800; ++i) original.append("© Tor™ · ").append(i).append(" · license text\n\n");
+        NoticeCatalog.splitText(new java.io.BufferedReader(new java.io.StringReader(original.toString())), chunks);
+        check(chunks.size() > 100 && String.join("", chunks).equals(original.toString()), "long UTF-8 notices keep every line");
+        rejected(() -> NoticeCatalog.splitText(new java.io.BufferedReader(new java.io.StringReader("")), chunks),
+                "empty license document");
+    }
+
     public static void main(String[] args) throws Exception {
+        noticeTests();
         check("example.org".equals(Rules.parseDomain(" HTTPS://EXAMPLE.org.:443/page?x=1 ")), "URL normalization");
         check("example.org".equals(Rules.parseDomain("example.org/?to=https://example.net")), "embedded URL in query");
         check("xn--e1afmkfd.xn--p1ai".equals(Rules.parseDomain("пример.рф")), "IDN normalization");

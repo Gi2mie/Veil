@@ -39,6 +39,7 @@ final class RouteGlyph extends Drawable {
     static final int RADIO_ON = 28;
     static final int INFO = 29;
     static final int SELECT_MANY = 30;
+    static final int SCALES = 31;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -214,6 +215,15 @@ final class RouteGlyph extends Drawable {
                 line(canvas, 3, 16, 5, 18, 9, 14);
                 canvas.drawLine(12, 7, 21, 7, paint);
                 canvas.drawLine(12, 17, 21, 17, paint);
+                break;
+            case SCALES:
+                canvas.drawLine(12, 3, 12, 20, paint);
+                canvas.drawLine(7, 20, 17, 20, paint);
+                canvas.drawLine(3, 6, 21, 6, paint);
+                for (int x : new int[] {5, 19}) {
+                    line(canvas, x - 3.5f, 13, x, 6, x + 3.5f, 13, x - 3.5f, 13);
+                    canvas.drawArc(x - 3.5f, 10, x + 3.5f, 16, 0, 180, false, paint);
+                }
                 break;
             case LOG:
                 canvas.drawRoundRect(5.5f, 3.5f, 18.5f, 20.5f, 1.7f, 1.7f, paint);

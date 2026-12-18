@@ -46,4 +46,13 @@
     <string name="update_limited">GitHub limited requests. Try again later.</string>
     <string name="update_error">Could not check for updates. Retry or open the releases on GitHub.</string>
     <string name="notes_failed">Could not open release notes.</string>
+    <string name="legal_title">Legal information</string>
+    <string name="legal_intro">Veil is an independent application that uses the Tor™ network.</string>
+    <string name="legal_independent">Veil is not affiliated with, endorsed by or sponsored by The Tor Project.</string>
+    <string name="legal_trademark">Tor is a trademark of The Tor Project. All rights reserved.</string>
+    <string name="legal_licenses">Third-party licenses</string>
+    <string name="licenses_title">Licenses</string>
+    <string name="licenses_search">Search by name or version</string>
+    <string name="licenses_failed">Could not open licenses. Please try again.</string>
+    <string name="legal_back">Back</string>
 </resources>

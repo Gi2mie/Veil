@@ -1,15 +1,42 @@
-Tor Routes includes Tor from Guardian Project's tor-android Android distribution:
+Veil – Third-party notices
+
+Veil is independent of The Tor Project. It is not sponsored or endorsed by The Tor Project.
+Tor is a trademark of The Tor Project. All rights reserved.
+https://www.torproject.org/
+
+Tor Android 0.4.9.17.1 (Guardian Project) supplies the Tor executable.
 https://github.com/guardianproject/tor-android
-Tor upstream: https://gitlab.torproject.org/tpo/core/tor
+https://gitlab.torproject.org/tpo/core/tor
+The upstream Android notice also mentions historical Orbot components.
+Orbot is an optional external proxy, not bundled with Veil.
+This product includes software developed by the OpenSSL Project
+for use in the OpenSSL Toolkit (https://www.openssl.org/).
+https://github.com/libevent/libevent
+https://github.com/madler/zlib
+https://github.com/meta/zstd
 
-It also uses the tun2socks networking layer, gVisor netstack, and Go libraries.
-The exact Go module versions and checksums are in native/go.mod and native/go.sum.
+Location data (geoip and geoip6)
+IPFire Project, IPFire Location, 28 October 2026.
+https://location.ipfire.org/
+Tor converted the database with geoip-db-tool. Veil ships the
+converted files without further modifications under CC BY-SA 4.0.
+https://creativecommons.org/licenses/by-sa/4.0/
+WebHosting.Info appears in legacy upstream notices only.
 
-This application uses the IP-to-Country Database provided by WebHosting.Info
-(http://www.webhosting.info), available from http://ip-to-country.webhosting.info.
-The Tor GeoIP database is distributed via Debian's tor-geoipdb package.
-
-The separate bridge transport executable is Lyrebird from The Tor Project.
-Source, dependencies, licenses and its exact upstream revision are in transport/.
-The built-in public Snowflake bridge is from the Tor Project guide:
+The separate Lyrebird executable includes GPL-3.0-or-later code.
+Copyright (c) 2019, 2021 Yawning Angel <yawning at schwanenlied dot me>
+Source revision 0332f937b7406783ce894a9e2d300333a82b4790
+https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird
+The Veil source package includes transport/, transport/vendor/ and
+the build scripts in tools/. See transport/UPSTREAM.txt for the revision.
+The public Snowflake bridge is from The Tor Project's guide.
 https://support.torproject.org/little-t-tor/circumvention/using-bridges/
+
+Packet processing uses tun2socks, gVisor netstack, Google B-tree and Go.
+Module versions and checksums are in native/go.mod and native/go.sum.
+Lyrebird module versions are in transport/vendor/modules.txt.
+Toolchain notices are provided separately from runtime components.
+
+Veil project and release files
+https://github.com/Gi2mie/Veil
+https://github.com/Gi2mie/Veil/releases

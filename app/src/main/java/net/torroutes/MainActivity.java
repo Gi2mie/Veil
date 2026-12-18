@@ -2314,9 +2314,10 @@ public final class MainActivity extends Activity {
         layout.addView(header, margins(0, 0, 12));
         LinearLayout links = panel();
         links.setPadding(dp(2), dp(3), dp(2), dp(3));
-        links.addView(settingsItem(RouteGlyph.LOG, getString(R.string.release_notes), null, this::changeLog));
+        links.addView(settingsItem(RouteGlyph.CLIPBOARD, getString(R.string.release_notes), null, this::changeLog));
         links.addView(settingsItem(RouteGlyph.LINK, getString(R.string.github_releases), null,
                 () -> openLink(ReleaseCheck.PAGE)));
+        links.addView(settingsItem(RouteGlyph.SCALES, getString(R.string.legal_title), null, this::legalInfo));
         layout.addView(links, match());
         TextView result = text("", 15, theme.accent, true);
         result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -2364,6 +2365,118 @@ public final class MainActivity extends Activity {
             }, "veil-releases").start();
         });
         sheet.show();
+    }
+
+    private void legalInfo() {
+        VeilSheet sheet = new VeilSheet(this, theme, R.string.legal_title, true);
+        LinearLayout body = sheet.body();
+        TextView intro = text("", 16, theme.text, false);
+        SpannableString statement = new SpannableString(getString(R.string.legal_intro));
+        String mark = "Tor™";
+        int index = statement.toString().indexOf(mark);
+        if (index >= 0) {
+            statement.setSpan(new android.text.style.ClickableSpan() {
+                @Override public void onClick(View view) { openLink("https://www.torproject.org/"); }
+            }, index, index + mark.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        intro.setText(statement);
+        intro.setLinkTextColor(theme.accent);
+        intro.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        intro.setLineSpacing(dp(3), 1);
+        body.addView(intro, match());
+        for (int id : new int[]{R.string.legal_independent, R.string.legal_trademark}) {
+            TextView paragraph = text(getString(id), 15, theme.text, false);
+            paragraph.setLineSpacing(dp(3), 1);
+            body.addView(paragraph, margins(0, 12, 0));
+        }
+        LinearLayout link = panel();
+        link.setPadding(dp(2), dp(3), dp(2), dp(3));
+        link.addView(settingsItem(RouteGlyph.LOG, getString(R.string.legal_licenses), null, this::licenses));
+        body.addView(link, margins(0, 18, 4));
+        sheet.addAction(R.string.close, true, sheet::dismiss);
+        sheet.show();
+    }
+
+    private void licenses() {
+        List<NoticeCatalog.Entry> all;
+        try {
+            all = NoticeCatalog.entries(getAssets());
+        } catch (IOException e) {
+            toast(getString(R.string.licenses_failed));
+            return;
+        }
+        VeilSheet sheet = new VeilSheet(this, theme, R.string.licenses_title, false);
+        List<NoticeCatalog.Entry> visible = new ArrayList<>(all);
+        ListView list = new ListView(this);
+        list.setDivider(null);
+        list.setSelector(android.R.color.transparent);
+        TextView noResults = empty(getString(R.string.no_matches));
+        noResults.setVisibility(View.GONE);
+        BaseAdapter adapter = new BaseAdapter() {
+            @Override public int getCount() { return visible.size(); }
+            @Override public NoticeCatalog.Entry getItem(int position) { return visible.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                NoticeCatalog.Entry entry = getItem(position);
+                return settingsItem(RouteGlyph.LOG, entry.title, text(entry.detail, 13, theme.muted, false),
+                        () -> licenseText(entry));
+            }
+        };
+        list.setAdapter(adapter);
+        EditText search = searchField(R.string.licenses_search, "", value -> {
+            visible.clear();
+            for (NoticeCatalog.Entry entry : all) if (entry.matches(value)) visible.add(entry);
+            adapter.notifyDataSetChanged();
+            list.setSelection(0);
+            noResults.setVisibility(visible.isEmpty() ? View.VISIBLE : View.GONE);
+        });
+        sheet.body().addView(search, margins(0, 0, 8));
+        sheet.body().addView(noResults, match());
+        sheet.body().addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        sheet.addAction(R.string.legal_back, true, sheet::dismiss);
+        sheet.show();
+    }
+
+    private void licenseText(NoticeCatalog.Entry entry) {
+        VeilSheet sheet = new VeilSheet(this, theme, R.string.licenses_title, false);
+        TextView name = text(entry.title, 17, theme.accent, true);
+        name.setAccessibilityHeading(true);
+        sheet.body().addView(name, match());
+        sheet.body().addView(text(entry.detail, 13, theme.muted, false), margins(0, 3, 12));
+        ListView content = new ListView(this);
+        content.setDivider(null);
+        content.setSelector(android.R.color.transparent);
+        sheet.body().addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        sheet.addAction(R.string.legal_back, true, sheet::dismiss);
+        sheet.show();
+        new Thread(() -> {
+            List<String> parts;
+            try {
+                parts = entry.read(getAssets());
+            } catch (IOException e) {
+                parts = Collections.singletonList(getString(R.string.licenses_failed));
+            }
+            List<String> blocks = parts;
+            runOnUiThread(() -> {
+                if (isDestroyed() || !sheet.isShowing()) return;
+                content.setAdapter(new BaseAdapter() {
+                    @Override public int getCount() { return blocks.size(); }
+                    @Override public String getItem(int position) { return blocks.get(position); }
+                    @Override public long getItemId(int position) { return position; }
+                    @Override public boolean areAllItemsEnabled() { return false; }
+                    @Override public boolean isEnabled(int position) { return false; }
+                    @Override public View getView(int position, View recycled, ViewGroup parent) {
+                        TextView label = recycled instanceof TextView ? (TextView) recycled
+                                : text("", 14, theme.text, false);
+                        label.setTextDirection(View.TEXT_DIRECTION_LTR);
+                        label.setLineSpacing(dp(2), 1);
+                        label.setTextIsSelectable(true);
+                        label.setText(getItem(position));
+                        return label;
+                    }
+                });
+            });
+        }, "veil-license").start();
     }
 
     private void changeLog() {

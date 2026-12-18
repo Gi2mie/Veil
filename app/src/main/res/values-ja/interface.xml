@@ -46,4 +46,13 @@
     <string name="update_limited">GitHub がリクエストを制限しました。後でもう一度お試しください。</string>
     <string name="update_error">更新を確認できませんでした。再試行するか GitHub のリリースを開いてください。</string>
     <string name="notes_failed">変更履歴を開けませんでした。</string>
+    <string name="legal_title">法的情報</string>
+    <string name="legal_intro">Veil は Tor™ ネットワークを使用する独立したアプリです。</string>
+    <string name="legal_independent">Veil は The Tor Project と提携しておらず、公式な承認やスポンサー支援も受けていません。</string>
+    <string name="legal_trademark">Tor は The Tor Project の商標です。この商標に関するすべての権利は留保されています。</string>
+    <string name="legal_licenses">サードパーティのライセンス</string>
+    <string name="licenses_title">ライセンス</string>
+    <string name="licenses_search">名前またはバージョンで検索</string>
+    <string name="licenses_failed">ライセンスを開けませんでした。もう一度お試しください。</string>
+    <string name="legal_back">戻る</string>
 </resources>

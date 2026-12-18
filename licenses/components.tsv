@@ -1,0 +1,19 @@
+Veil	Third-party notices	NOTICE.txt
+Tor	0.4.9.17 · BSD-3-Clause + notices	tor.txt
+Tor Android	0.4.9.17.1 · Guardian Project	tor-android.txt
+Lyrebird	0332f937b740 · BSD + GPL-3.0-or-later	lyrebird.txt,lyrebird-gpl3.txt
+IPFire Location	GeoIP / GeoIP6 · CC BY-SA 4.0	ipfire.txt,cc-by-sa-4.0.txt
+tun2socks	v2.6.0 · MIT · github.com/xjasonlyu/tun2socks/v2	tun2socks.txt
+gVisor	netstack · eede7a881b20 · Apache-2.0 + MIT	gvisor.txt
+Google B-tree	v1.1.3 · Apache-2.0 · github.com/google/btree	google-btree.txt
+Go	1.26.10 · BSD-3-Clause	go.txt,go-patents.txt
+golang.org/x/net	v0.40.0 · tun2socks	go-x-net.txt,go-patents.txt
+golang.org/x/sys	v0.33.0 · tun2socks	go-x-net.txt,go-patents.txt
+golang.org/x/time	v0.11.0 · tun2socks	go-x-net.txt,go-patents.txt
+Libevent	2.1.13 · Tor	libevent.txt
+OpenSSL	3.5.9 · Apache-2.0	openssl.txt
+zlib	1.4 · Tor	zlib.txt
+Zstandard	1.5.7 · zstd · BSD-3-Clause / GPL-2.0	zstd.txt,zstd-gpl2.txt
+WebHosting.Info	Legacy GeoIP notice · Tor Android	geoip.txt
+LLVM	Android NDK r28c · Toolchain notices	llvm.txt
+Android NDK	r28c · Sysroot notices	ndk-sysroot.txt

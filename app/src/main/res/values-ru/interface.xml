@@ -46,4 +46,13 @@
     <string name="update_limited">GitHub ограничил запросы. Повтори проверку позже.</string>
     <string name="update_error">Не удалось проверить обновления. Повтори попытку или открой релизы на GitHub.</string>
     <string name="notes_failed">Не удалось открыть список изменений.</string>
+    <string name="legal_title">Правовая информация</string>
+    <string name="legal_intro">Veil – независимое приложение, использующее сеть Tor™.</string>
+    <string name="legal_independent">Veil не связан с The Tor Project и не получал официального одобрения или спонсорской поддержки от The Tor Project.</string>
+    <string name="legal_trademark">Tor – товарный знак The Tor Project. Все права на этот знак защищены.</string>
+    <string name="legal_licenses">Лицензии сторонних компонентов</string>
+    <string name="licenses_title">Лицензии</string>
+    <string name="licenses_search">Поиск по названию или версии</string>
+    <string name="licenses_failed">Не удалось открыть лицензии. Попробуй ещё раз.</string>
+    <string name="legal_back">Назад</string>
 </resources>
