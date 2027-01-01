@@ -15,13 +15,9 @@ final class RouteReason {
         this.siteCountry = siteCountry;
     }
 
-    static boolean useTor(int mode, String host, String site) {
-        return mode == Rules.ALL || host.isEmpty() || host.endsWith(".onion") || site != null;
-    }
-
     static RouteReason from(boolean tor, boolean unknown, int mode, String host, String site,
                             String appCode, String siteCode) {
-        if (!tor) return new RouteReason(R.string.why_direct, null, null, false);
+        if (!tor) return new RouteReason(site == null ? R.string.why_direct : R.string.why_exception, site, null, false);
         if (host.endsWith(".onion")) return new RouteReason(R.string.why_onion, null, null, false);
         int reason = unknown ? R.string.why_unknown : mode == Rules.ALL ? R.string.why_all
                 : site != null ? R.string.why_site : R.string.why_ip;
@@ -30,7 +26,7 @@ final class RouteReason {
     }
 
     String describe(Context context) {
-        String text = reason == R.string.why_site ? context.getString(reason, site) : context.getString(reason);
+        String text = reason == R.string.why_site || reason == R.string.why_exception ? context.getString(reason, site) : context.getString(reason);
         if (country != null) {
             String label = ExitCountryPicker.label(context, country);
             text += " " + (siteCountry ? context.getString(R.string.why_site_country, site, label)

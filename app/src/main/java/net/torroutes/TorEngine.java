@@ -608,11 +608,10 @@ final class TorEngine implements Closeable {
 
     // The caller starts a separate Tor process for this survey. Its exit selection does not
     // affect the process that carries apps' traffic.
-    boolean measureExitCountries(ExitLatency.Survey survey) throws IOException {
+    void measureExitCountries(ExitLatency.Survey survey) throws IOException {
         try (Control control = connectControl()) {
             Set<String> countries = availableExitCountries(control, survey);
             survey.total = countries.size();
-            boolean measured = false;
             for (String country : countries) {
                 survey.check();
                 try {
@@ -620,14 +619,13 @@ final class TorEngine implements Closeable {
                     Target target = new Target(TorCheck.HOST, (code, ip, message) -> {}, false);
                     try (LocalSocket socket = connectCountryTarget(target, "ping", "", TorCheck.HOST,
                             443, 8_000, survey, country)) {
-                        measured = true;
+                        survey.round.sample(country, target.latency);
                     }
                 } catch (IOException failedCountry) {
                     survey.check();
                 }
                 survey.completed++;
             }
-            return measured;
         }
     }
 

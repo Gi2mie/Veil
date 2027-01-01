@@ -12,7 +12,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.Socket;
-import java.net.URL;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -20,7 +22,7 @@ import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 
-/** Manual check only. Always show the project's fixed URL, never a URL supplied by the response. */
+/** Only query Gi2mie/Veil. Keep the same transport through all GitHub redirects. */
 final class ReleaseCheck {
     static final String HOST = "api.github.com";
     static final String PAGE = "https://github.com/Gi2mie/Veil/releases";
@@ -33,10 +35,59 @@ final class ReleaseCheck {
     final boolean preview;
     final boolean newer;
 
-    private ReleaseCheck(String version, boolean preview, boolean newer) {
+    final String notes;
+    final String apkName;
+    final int apkSize;
+    final String digest;
+
+    private ReleaseCheck(JSONObject entry, String version, boolean preview, boolean newer) {
         this.version = version;
         this.preview = preview;
         this.newer = newer;
+        notes = entry.isNull("body") ? "" : entry.optString("body").trim();
+        JSONArray assets = entry.optJSONArray("assets");
+        String expected = "Veil-" + version.replaceFirst("^[vV]", "");
+        JSONObject selected = null;
+        for (int i = 0; assets != null && i < assets.length(); i++) {
+            JSONObject asset = assets.optJSONObject(i);
+            if (asset == null) continue;
+            String name = asset.optString("name");
+            long size = asset.optLong("size");
+            if (size <= 0 || size > 160 * 1024 * 1024) continue;
+            if (name.equals(expected + ".apk")) { selected = asset; break; }
+            if (preview && name.equals(expected + "-Test.apk")) selected = asset;
+        }
+        apkName = selected == null ? null : selected.optString("name");
+        apkSize = selected == null ? 0 : selected.optInt("size");
+        digest = selected == null || selected.isNull("digest") ? "" : selected.optString("digest");
+    }
+
+    static String notesFor(String json, String version) throws JSONException {
+        JSONArray releases = new JSONArray(json);
+        for (int i = 0; i < releases.length(); i++) {
+            JSONObject entry = releases.optJSONObject(i);
+            if (entry == null || entry.optBoolean("draft") || entry.isNull("body")) continue;
+            String tag = entry.optString("tag_name");
+            if (tag.equals(version) || tag.equals("v" + version)) return entry.optString("body").trim();
+        }
+        return "";
+    }
+
+    static String installedNotes(String json, String version, boolean viaTor) throws JSONException {
+        String notes = notesFor(json, version);
+        if (!notes.isEmpty() || new JSONArray(json).length() < 20 || number(version) < 0) return notes;
+        // Older installations can be outside the first page of releases.
+        for (String tag : new String[]{version, "v" + version}) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try {
+                get(URI.create("https://" + HOST + "/repos/Gi2mie/Veil/releases/tags/" + tag),
+                        viaTor, out, MAX_BYTES, false);
+                return notesFor("[" + out.toString("UTF-8") + "]", version);
+            } catch (Limited limited) {
+                break;
+            } catch (IOException | JSONException ignored) {}
+        }
+        return "";
     }
 
     static PackageInfo installed(Context context) {
@@ -72,60 +123,96 @@ final class ReleaseCheck {
             long value = number(tag);
             if (value < 0 || value < highest || value == highest && (test || best != null && !best.preview)) continue;
             highest = value;
-            best = new ReleaseCheck(tag, test, value > current);
+            best = new ReleaseCheck(entry, tag, test, value > current);
         }
         return best;
     }
 
-    static String direct() throws IOException {
-        if (Traffic.running) throw new IOException("Connection changed");
-        HttpsURLConnection url = (HttpsURLConnection)new URL("https://" + HOST + PATH).openConnection();
-        url.setInstanceFollowRedirects(false);
-        url.setConnectTimeout(10_000);
-        url.setReadTimeout(12_000);
-        url.setUseCaches(false);
-        url.setRequestProperty("User-Agent", "Veil-Android");
-        url.setRequestProperty("Accept", "application/vnd.github+json");
-        try {
-            checkStatus(url.getResponseCode());
-            try (InputStream source = url.getInputStream()) { return read(source, -1, false); }
-        } finally { url.disconnect(); }
+    static String releases(boolean viaTor) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        get(URI.create("https://" + HOST + PATH), viaTor, out, MAX_BYTES, false);
+        return out.toString("UTF-8");
     }
 
-    static String fetch(Socket socket) throws IOException {
-        try (SSLSocket tls = (SSLSocket) HttpsURLConnection.getDefaultSSLSocketFactory()
-                .createSocket(socket, HOST, 443, true)) {
-            tls.setSoTimeout(15_000);
-            SSLParameters settings = tls.getSSLParameters();
-            settings.setEndpointIdentificationAlgorithm("HTTPS");
-            tls.setSSLParameters(settings);
-            tls.startHandshake();
-            tls.getOutputStream().write(("GET " + PATH + " HTTP/1.1\r\nHost: " + HOST +
-                    "\r\nUser-Agent: Veil-Android\r\nAccept: application/vnd.github+json\r\n" +
-                    "Accept-Encoding: identity\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-            return http(new BufferedInputStream(tls.getInputStream()));
+    void download(boolean viaTor, OutputStream out) throws IOException {
+        if (!newer || apkName == null) throw new IOException("No APK");
+        URI uri = URI.create(PAGE + "/download/" + version + "/" + apkName);
+        for (int hop = 0; hop < 4; hop++) {
+            URI next = get(uri, viaTor, out, apkSize, true);
+            if (next == null) return;
+            uri = next;
+        }
+        throw new IOException("Too many redirects");
+    }
+
+    private static URI get(URI uri, boolean viaTor, OutputStream out, int limit, boolean apk) throws IOException {
+        String host = uri.getHost();
+        TorCheck.Request<URI> request = socket -> {
+            if (viaTor != Traffic.running) throw new IOException("VPN changed");
+            try (SSLSocket tls = (SSLSocket) HttpsURLConnection.getDefaultSSLSocketFactory()
+                    .createSocket(socket, host, 443, true)) {
+                tls.setSoTimeout(apk ? 45_000 : 15_000);
+                SSLParameters settings = tls.getSSLParameters();
+                settings.setEndpointIdentificationAlgorithm("HTTPS");
+                tls.setSSLParameters(settings);
+                tls.startHandshake();
+                String path = uri.getRawPath() + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
+                tls.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: " + host +
+                        "\r\nUser-Agent: Veil-Android\r\nAccept: " + (apk ? "application/octet-stream" : "application/vnd.github+json") +
+                        "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                return http(new BufferedInputStream(tls.getInputStream()), out, limit, apk);
+            }
+        };
+        if (viaTor) return RouteVpn.githubViaTor(host, request);
+        if (Traffic.running) throw new IOException("VPN changed");
+        try (Socket socket = new Socket(java.net.Proxy.NO_PROXY)) {
+            socket.connect(new InetSocketAddress(host, 443), 12_000);
+            return request.run(socket);
         }
     }
 
-    private static void checkStatus(int code) throws IOException {
-        if (code == 403 || code == 429) throw new Limited();
-        if (code != 200) throw new IOException("Release request failed");
+    static String http(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        http(in, out, MAX_BYTES, false);
+        return out.toString("UTF-8");
     }
 
-    static String http(InputStream in) throws IOException {
+    static URI http(InputStream in, OutputStream out, int limit, boolean apk) throws IOException {
         String status = TorEngine.readLine(in, 256);
         if (!status.matches("HTTP/1\\.[01] [0-9]{3}(?: .*)?")) throw new IOException("Invalid response");
-        checkStatus(Integer.parseInt(status.substring(9, 12)));
+        int code = Integer.parseInt(status.substring(9, 12));
+        if (code == 403 || code == 429) throw new Limited();
+        boolean redirect = apk && (code == 301 || code == 302 || code == 303 || code == 307 || code == 308);
+        if (code != 200 && !redirect) throw new IOException("Release request failed");
         boolean chunked = false;
         int length = -1;
+        String location = "";
         for (int i = 0; i < 80; i++) {
             String line = TorEngine.readLine(in, 8192);
-            if (line.isEmpty()) return read(in, length, chunked);
+            if (line.isEmpty()) {
+                if (redirect) {
+                    URI next;
+                    try { next = URI.create(location); }
+                    catch (IllegalArgumentException e) { throw new IOException("Invalid redirect"); }
+                    if (!"https".equals(next.getScheme()) || next.getRawUserInfo() != null || next.getPort() != -1
+                            || !("release-assets.githubusercontent.com".equals(next.getHost())
+                            || "objects.githubusercontent.com".equals(next.getHost())))
+                        throw new IOException("Unexpected asset host");
+                    return next;
+                }
+                if (chunked && length >= 0) throw new IOException("Ambiguous length");
+                copy(in, out, length, chunked, limit, apk);
+                return null;
+            }
             int colon = line.indexOf(':');
             if (colon < 1) throw new IOException("Invalid header");
             String key = line.substring(0, colon);
             String value = line.substring(colon + 1).trim();
-            if (key.equalsIgnoreCase("Content-Length")) length = size(value, 10);
+            if (key.equalsIgnoreCase("Location")) location = value;
+            if (!redirect && key.equalsIgnoreCase("Content-Length")) {
+                if (length != -1) throw new IOException("Duplicate length");
+                length = size(value, 10, limit);
+            }
             if (key.equalsIgnoreCase("Transfer-Encoding")) {
                 if (!value.equalsIgnoreCase("chunked")) throw new IOException("Unknown transfer encoding");
                 chunked = true;
@@ -134,31 +221,33 @@ final class ReleaseCheck {
         throw new IOException("Too many headers");
     }
 
-    private static int size(String value, int radix) throws IOException {
+    private static int size(String value, int radix, int limit) throws IOException {
         try {
             int length = Integer.parseInt(value, radix);
-            if (length >= 0 && length <= MAX_BYTES) return length;
+            if (length >= 0 && length <= limit) return length;
         } catch (NumberFormatException ignored) {}
         throw new IOException("Invalid length");
     }
 
-    private static String read(InputStream in, int length, boolean chunked) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
+    private static void copy(InputStream in, OutputStream out, int length, boolean chunked,
+                             int limit, boolean exact) throws IOException {
+        byte[] buffer = new byte[32768];
+        int total = 0;
         for (int part = 0; ; part++) {
-            if (part >= 4096) throw new IOException("Too many chunks");
-            int left = chunked ? size(TorEngine.readLine(in, 128).split(";", 2)[0], 16) : length;
+            if (part >= 65536) throw new IOException("Too many chunks");
+            int left = chunked ? size(TorEngine.readLine(in, 128).split(";", 2)[0], 16, limit - total) : length;
             if (left == 0) break;
             while (left != 0) {
                 int n = in.read(buffer, 0, left < 0 ? buffer.length : Math.min(left, buffer.length));
                 if (n < 0 && left < 0) break;
-                if (n <= 0 || out.size() + n > MAX_BYTES) throw new IOException("Invalid response length");
+                if (n <= 0 || total + n > limit) throw new IOException("Invalid response length");
                 out.write(buffer, 0, n);
+                total += n;
                 if (left > 0) left -= n;
             }
             if (!chunked) break;
             if (!TorEngine.readLine(in, 2).isEmpty()) throw new IOException("Invalid chunk");
         }
-        return out.toString("UTF-8");
+        if (exact && total != limit) throw new IOException("Incomplete APK");
     }
 }

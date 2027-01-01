@@ -33,8 +33,8 @@
     <string name="about_version">バージョン %1$s · ビルド %2$d</string>
     <string name="release_notes">変更履歴（ロシア語）</string>
     <string name="github_releases">GitHub のリリース</string>
-    <string name="about_tor">Tor 経由で GitHub のリリースを確認します。更新のインストールは手動です。</string>
-    <string name="about_direct">VPN はオフです。確認時は GitHub に直接接続します。インストールは手動です。</string>
+    <string name="about_tor">Tor 経由で GitHub に接続します。インストール時に Android で確認が必要です。</string>
+    <string name="about_direct">VPN がオフのため GitHub に直接接続します。インストール時に Android で確認が必要です。</string>
     <string name="update_check">更新を確認</string>
     <string name="update_changed">VPN の状態が変わりました。この画面を開き直してください。</string>
     <string name="update_wait">Tor 接続後にもう一度お試しください。</string>
@@ -55,4 +55,16 @@
     <string name="licenses_search">名前またはバージョンで検索</string>
     <string name="licenses_failed">ライセンスを開けませんでした。もう一度お試しください。</string>
     <string name="legal_back">戻る</string>
+    <string name="direct_site">Tor を使わずに直接接続</string>
+    <string name="direct_hint">指定したドメインだけが対象です。サブドメインには適用されません。サイトに IP が伝わり、通常の回線で DNS を解決します。</string>
+    <string name="why_exception">%1$s は例外に指定されているため直接接続します。</string>
+    <string name="fastest_exit">自動 · 最低遅延の国は %1$s</string>
+    <string name="auto_help">自動では全出口国の測定が終わるまで Tor に任せ、その後は最も遅延の低い国を優先します。</string>
+    <string name="download_update">更新をダウンロード · %1$s</string>
+    <string name="install_update">更新をインストール · %1$s</string>
+    <string name="download_progress">ダウンロード中 · %1$d%%</string>
+    <string name="download_failed">ダウンロードできません。接続を確認して再試行してください。</string>
+    <string name="update_incompatible">APK、パッケージ、バージョンまたは署名の確認に失敗しました。インストールを中止しました。</string>
+    <string name="allow_install">求められた場合は Veil からのインストールを許可し、更新を確認してください。</string>
+    <string name="install_failed">インストーラを開けません。GitHub のリリースから手動でインストールしてください。</string>
 </resources>

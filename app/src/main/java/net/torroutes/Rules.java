@@ -85,12 +85,23 @@ final class Rules {
     static final class RoutingState {
         final Map<String, Integer> apps;
         final Set<String> domains;
+        final Set<String> directSites;
         final ExitCountries countries;
 
         RoutingState(Map<String, Integer> apps, Set<String> domains, ExitCountries countries) {
+            this(apps, domains, countries, Collections.emptySet());
+        }
+
+        RoutingState(Map<String, Integer> apps, Set<String> domains, ExitCountries countries, Set<String> directSites) {
+            this.directSites = Collections.unmodifiableSet(new HashSet<>(directSites));
             this.apps = Collections.unmodifiableMap(new LinkedHashMap<>(apps));
             this.domains = Collections.unmodifiableSet(new HashSet<>(domains));
             this.countries = countries;
+        }
+
+        boolean useTor(int mode, String host, String site, boolean unknown) {
+            if (unknown || host.isEmpty() || host.endsWith(".onion")) return true;
+            return !directSites.contains(host) && (mode == ALL || site != null);
         }
 
         Map<String, Integer> appModes(Set<String> browsers) {
@@ -105,11 +116,11 @@ final class Rules {
             if (!(other instanceof RoutingState)) return false;
             RoutingState state = (RoutingState) other;
             return apps.equals(state.apps) && domains.equals(state.domains)
-                    && countries.apps.equals(state.countries.apps) && countries.sites.equals(state.countries.sites);
+                    && directSites.equals(state.directSites) && countries.apps.equals(state.countries.apps) && countries.sites.equals(state.countries.sites);
         }
 
         @Override public int hashCode() {
-            return Objects.hash(apps, domains, countries.apps, countries.sites);
+            return Objects.hash(apps, domains, directSites, countries.apps, countries.sites);
         }
     }
 
@@ -185,7 +196,7 @@ final class Rules {
 
     RoutingState routingState() {
         synchronized (SETTINGS_LOCK) {
-            return new RoutingState(explicitAppModes(), domains(), exitCountries());
+            return new RoutingState(explicitAppModes(), domains(), exitCountries(), directSites());
         }
     }
 
@@ -199,6 +210,7 @@ final class Rules {
             if (Traffic.running && next.domains.isEmpty() && !next.apps.containsValue(ALL)) return false;
             preferences.edit().putString("apps", new JSONObject(next.apps).toString())
                     .putStringSet("domains", new TreeSet<>(next.domains))
+                    .putStringSet("direct_sites", new TreeSet<>(next.directSites))
                     .putString(APP_COUNTRIES, new JSONObject(next.countries.apps).toString())
                     .putString(SITE_COUNTRIES, new JSONObject(next.countries.sites).toString()).apply();
             return true;
@@ -244,7 +256,7 @@ final class Rules {
 
     SettingsBackup snapshot() {
         synchronized (SETTINGS_LOCK) {
-            return new SettingsBackup(explicitAppModes(), domains(), bridgeSettings(), autoBrowser(), exitCountries());
+            return new SettingsBackup(explicitAppModes(), domains(), bridgeSettings(), autoBrowser(), exitCountries(), directSites());
         }
     }
 
@@ -272,6 +284,7 @@ final class Rules {
         synchronized (SETTINGS_LOCK) {
             SharedPreferences.Editor edit = preferences.edit().putString("apps", appData.toString())
                     .putStringSet("domains", new TreeSet<>(backup.sites))
+                    .putStringSet("direct_sites", new TreeSet<>(backup.directSites))
                     .putString(APP_COUNTRIES, new JSONObject(backup.exitCountries.apps).toString())
                     .putString(SITE_COUNTRIES, new JSONObject(backup.exitCountries.sites).toString());
             // A rules-only file must not change the connection method or either private profile.
@@ -401,42 +414,46 @@ final class Rules {
         return new TreeSet<>(preferences.getStringSet("domains", new TreeSet<>()));
     }
 
-    boolean addDomain(String domain) {
-        return addDomains(Collections.singleton(domain)) > 0;
+    TreeSet<String> directSites() {
+        return new TreeSet<>(preferences.getStringSet("direct_sites", Collections.emptySet()));
     }
 
-    int addDomains(Set<String> additions) {
+    boolean addDomain(String domain) {
+        return addDomains(Collections.singleton(domain), false) > 0;
+    }
+
+    int addDomains(Set<String> additions, boolean direct) {
         synchronized (SETTINGS_LOCK) {
-            TreeSet<String> sites = domains();
-            int before = sites.size();
-            if (!sites.addAll(additions)) return 0;
-            preferences.edit().putStringSet("domains", sites).apply();
-            return sites.size() - before;
+            TreeSet<String> sites = domains(), exceptions = directSites();
+            Set<String> target = direct ? exceptions : sites;
+            int before = target.size();
+            for (String domain : additions) {
+                if (direct && domain.endsWith(".onion")) throw new IllegalArgumentException();
+                if (!sites.contains(domain) && !exceptions.contains(domain)) target.add(domain);
+            }
+            int added = target.size() - before;
+            if (added > 0) preferences.edit().putStringSet(direct ? "direct_sites" : "domains", target).apply();
+            return added;
         }
     }
 
     boolean removeDomain(String domain) {
-        synchronized (SETTINGS_LOCK) {
-            TreeSet<String> sites = domains();
-            if (!sites.remove(domain)) return false;
-            Map<String, String> countries = countryMap(false);
-            countries.remove(domain);
-            preferences.edit().putStringSet("domains", sites)
-                    .putString(SITE_COUNTRIES, new JSONObject(countries).toString()).apply();
-            return true;
-        }
+        return editDomain(domain, null, false);
     }
 
-    boolean renameDomain(String domain, String replacement) {
+    boolean editDomain(String domain, String replacement, boolean direct) {
         synchronized (SETTINGS_LOCK) {
-            TreeSet<String> domains = domains();
-            if (domain.equals(replacement)) return domains.contains(domain);
-            if (domains.contains(replacement) || !domains.remove(domain)) return false;
-            domains.add(replacement);
+            TreeSet<String> sites = domains(), exceptions = directSites();
+            if (!sites.remove(domain) && !exceptions.remove(domain)) return false;
             Map<String, String> countries = countryMap(false);
             String country = countries.remove(domain);
-            if (country != null && !replacement.endsWith(".onion")) countries.put(replacement, country);
-            preferences.edit().putStringSet("domains", domains)
+            if (replacement != null) {
+                if (sites.contains(replacement) || exceptions.contains(replacement)) return false;
+                if (direct && replacement.endsWith(".onion")) throw new IllegalArgumentException();
+                (direct ? exceptions : sites).add(replacement);
+                if (!direct && country != null && !replacement.endsWith(".onion")) countries.put(replacement, country);
+            }
+            preferences.edit().putStringSet("domains", sites).putStringSet("direct_sites", exceptions)
                     .putString(SITE_COUNTRIES, new JSONObject(countries).toString()).apply();
             return true;
         }

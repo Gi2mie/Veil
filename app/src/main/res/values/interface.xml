@@ -33,8 +33,8 @@
     <string name="about_version">Version %1$s · build %2$d</string>
     <string name="release_notes">Release notes (Russian)</string>
     <string name="github_releases">Releases on GitHub</string>
-    <string name="about_tor">Veil will check GitHub releases through Tor. Updates are installed manually.</string>
-    <string name="about_direct">VPN is off. Checking will connect directly to GitHub. Installation is manual.</string>
+    <string name="about_tor">GitHub via Tor. Android will ask you to confirm installation.</string>
+    <string name="about_direct">VPN is off. Veil connects directly to GitHub. Android will ask you to confirm installation.</string>
     <string name="update_check">Check for updates</string>
     <string name="update_changed">VPN state changed. Reopen this panel.</string>
     <string name="update_wait">Wait for Tor to connect and try again.</string>
@@ -55,4 +55,16 @@
     <string name="licenses_search">Search by name or version</string>
     <string name="licenses_failed">Could not open licenses. Please try again.</string>
     <string name="legal_back">Back</string>
+    <string name="direct_site">Connect directly without Tor</string>
+    <string name="direct_hint">Only the exact domain bypasses Tor. Subdomains follow their own rules. The site sees your IP and DNS uses the underlying network.</string>
+    <string name="why_exception">Direct connection to %1$s by exact domain exception.</string>
+    <string name="fastest_exit">Auto · %1$s had the lowest latency</string>
+    <string name="auto_help">Auto uses Tor defaults until all exit countries have been tested, then prefers the fastest responding country.</string>
+    <string name="download_update">Download update · %1$s</string>
+    <string name="install_update">Install update · %1$s</string>
+    <string name="download_progress">Downloading · %1$d%%</string>
+    <string name="download_failed">Download failed. Check the connection and try again.</string>
+    <string name="update_incompatible">APK verification failed. Check the package, version and signature. Installation stopped.</string>
+    <string name="allow_install">Allow installs from Veil if prompted, then confirm the update.</string>
+    <string name="install_failed">Could not open the installer. Open GitHub releases to install manually.</string>
 </resources>

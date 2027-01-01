@@ -33,8 +33,8 @@
     <string name="about_version">Версия %1$s · сборка %2$d</string>
     <string name="release_notes">Список изменений</string>
     <string name="github_releases">Релизы на GitHub</string>
-    <string name="about_tor">Veil запросит список релизов GitHub через Tor. Установка обновлений выполняется вручную.</string>
-    <string name="about_direct">VPN выключен. При проверке Veil подключится к GitHub напрямую. Установка выполняется вручную.</string>
+    <string name="about_tor">GitHub через Tor. Установку нужно подтвердить в Android.</string>
+    <string name="about_direct">VPN выключен. Veil обращается к GitHub напрямую. Установку нужно подтвердить в Android.</string>
     <string name="update_check">Проверить обновления</string>
     <string name="update_changed">Состояние VPN изменилось. Открой раздел заново.</string>
     <string name="update_wait">Дождись подключения к Tor и повтори проверку.</string>
@@ -55,4 +55,16 @@
     <string name="licenses_search">Поиск по названию или версии</string>
     <string name="licenses_failed">Не удалось открыть лицензии. Попробуй ещё раз.</string>
     <string name="legal_back">Назад</string>
+    <string name="direct_site">Напрямую, без Tor</string>
+    <string name="direct_hint">Только точное имя сайта обходит Tor. На поддомены исключение не действует. Сайт увидит твой IP, а запрос DNS пройдёт через обычную сеть.</string>
+    <string name="why_exception">Для %1$s задано точное исключение. Соединение идёт напрямую.</string>
+    <string name="fastest_exit">Авто · минимальная задержка у страны %1$s</string>
+    <string name="auto_help">В режиме «Авто» сначала выбирает Tor. После проверки всех стран используется страна с наименьшей задержкой.</string>
+    <string name="download_update">Скачать обновление · %1$s</string>
+    <string name="install_update">Установить обновление · %1$s</string>
+    <string name="download_progress">Загрузка · %1$d%%</string>
+    <string name="download_failed">Не удалось скачать APK. Проверь подключение и повтори попытку.</string>
+    <string name="update_incompatible">APK не прошёл проверку файла, пакета, версии или подписи. Установка отменена.</string>
+    <string name="allow_install">Если Android запросит разрешение, разреши установку из Veil и подтверди обновление.</string>
+    <string name="install_failed">Не удалось открыть установщик. Скачай APK вручную в разделе «Релизы на GitHub».</string>
 </resources>

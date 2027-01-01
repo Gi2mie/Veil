@@ -134,11 +134,12 @@ public final class DeviceTests {
         check(meter.snapshot(true).apps.isEmpty() && meter.snapshot(false).up == 0, "disabled meter retains no app data");
         check(amounts.apps.get(0).down == 33000, "usage snapshot is isolated");
 
-        check(!RouteReason.useTor(Rules.DOMAINS, "other.net", null)
+        Rules.RoutingState route = new Rules.RoutingState(settings.apps, settings.sites, settings.exitCountries);
+        check(!route.useTor(Rules.DOMAINS, "other.net", null, false)
                 && RouteReason.from(false, false, Rules.DOMAINS, "other.net", null, "DE", null).country == null,
                 "unmatched site uses direct route without exit override");
-        check(RouteReason.useTor(Rules.ALL, "other.net", null) && RouteReason.useTor(Rules.DOMAINS, "", null)
-                && RouteReason.useTor(Rules.DOMAINS, "name.onion", null), "full rule, unknown IP and onion stay on Tor");
+        check(route.useTor(Rules.ALL, "other.net", null, false) && route.useTor(Rules.DOMAINS, "", null, false)
+                && route.useTor(Rules.DOMAINS, "name.onion", null, false), "full rule, unknown IP and onion stay on Tor");
         RouteReason domain = RouteReason.from(true, false, Rules.DOMAINS, "m.example.org", "example.org", "NL", "DE");
         check(domain.reason == R.string.why_site && "example.org".equals(domain.site)
                 && domain.siteCountry && "DE".equals(domain.country), "explain domain and country precedence");
@@ -266,6 +267,51 @@ public final class DeviceTests {
                 "empty license document");
     }
 
+    private static void updateTests(Rules.RoutingState state) throws Exception {
+        String host = "private.example.org";
+        Set<String> direct = Collections.singleton(host);
+        Rules.RoutingState rules = new Rules.RoutingState(state.apps, state.domains, state.countries, direct);
+        check(!rules.equals(state) && !rules.useTor(Rules.ALL, host, "example.org", false)
+                && !rules.useTor(Rules.DOMAINS, host, "example.org", false), "exact exception beats both Tor rules");
+        check(rules.useTor(Rules.ALL, "sub." + host, "example.org", false)
+                && rules.useTor(Rules.ALL, host, null, true) && rules.useTor(Rules.ALL, "", null, false),
+                "no bypass for subdomain, unknown owner or missing host");
+        check(RouteReason.from(false, false, Rules.ALL, host, host, "NL", null).reason == R.string.why_exception,
+                "explain direct exception");
+        check(RuleBatch.REMOVE.edit(rules, direct, false, null).equals(state), "remove exact exception");
+        SettingsBackup data = new SettingsBackup(state.apps, state.domains, null, false, state.countries, direct);
+        check(SettingsBackup.parse(data.encode(false)).directSites.equals(direct), "backup keeps exact exceptions");
+        String saved = new String(data.encode(false), StandardCharsets.UTF_8);
+        rejected(() -> SettingsBackup.decode(saved.replace(host, "service.onion")), "onion bypass rejected");
+        rejected(() -> SettingsBackup.decode(saved.replace(host, "example.org")), "conflicting backup rejected");
+        ExitLatency.Round round = new ExitLatency.Round();
+        round.sample("DE", 220);
+        round.sample("NL", 60);
+        check(round.winner(2, 3) == null, "no partial automatic exit");
+        round.sample("FR", 140);
+        check("NL".equals(round.winner(3, 3)) && new ExitLatency.Round().winner(3, 3) == null,
+                "fastest successful exit or regular Tor");
+        String feed = "[{\"tag_name\":\"1.2.4\",\"body\":\"new\",\"assets\":[{\"name\":\"Veil-1.2.4.apk\","
+                + "\"size\":7,\"browser_download_url\":\"https://example.org/file\"}]},"
+                + "{\"tag_name\":\"v1.2.3\",\"body\":\"installed\"}]";
+        ReleaseCheck next = ReleaseCheck.latest(feed, "1.2.3", false);
+        check(next.newer && next.apkSize == 7 && next.notes.equals("new")
+                && ReleaseCheck.notesFor(feed, "1.2.3").equals("installed")
+                && ReleaseCheck.notesFor(feed, "1.2.2").isEmpty(), "tag-specific release notes");
+        check(ReleaseCheck.latest(feed.replace("Veil-", "Other-"), "1.2.3", false).apkName == null,
+                "reject unrelated APK");
+        String redirect = "HTTP/1.1 302 Found\r\nLocation: https://release-assets.githubusercontent.com/a\r\n\r\n";
+        check(artifact(redirect) != null, "GitHub release asset redirect");
+        rejected(() -> artifact(redirect.replace(".com/", ".com.example.org/")), "unexpected redirect blocked");
+        rejected(() -> artifact("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n12"), "asset size mismatch");
+        check(artifact("HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1234567") == null, "exact APK size");
+    }
+
+    private static java.net.URI artifact(String data) throws IOException {
+        return ReleaseCheck.http(new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)),
+                new java.io.ByteArrayOutputStream(), 7, true);
+    }
+
     public static void main(String[] args) throws Exception {
         noticeTests();
         check("example.org".equals(Rules.parseDomain(" HTTPS://EXAMPLE.org.:443/page?x=1 ")), "URL normalization");
@@ -304,6 +350,7 @@ public final class DeviceTests {
         recoveryTests();
         featureTests(copy);
         interfaceTests(snapshot);
+        updateTests(snapshot);
         try {
             SettingsBackup.decode("{\"format\":77}");
             throw new AssertionError("unknown format accepted");

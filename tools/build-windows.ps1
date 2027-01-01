@@ -88,7 +88,7 @@ try {
     Invoke-BuildStep $java @('-Dfile.encoding=UTF-8', (Join-Path $project 'tools/PrepareNotices.java'), $project, $notices)
     $manifest = Join-Path $app 'AndroidManifest.xml'
     if ($SideBySide) {
-        $testManifest = (Get-Content -LiteralPath $manifest -Raw).Replace('package="net.torroutes.app"', 'package="net.torroutes.app.test"')
+        $testManifest = (Get-Content -LiteralPath $manifest -Raw).Replace('net.torroutes.app', 'net.torroutes.app.test')
         $testManifest | Set-Content -LiteralPath (Join-Path $work 'AndroidManifest.xml') -Encoding utf8
         $manifest = Join-Path $work 'AndroidManifest.xml'
     }

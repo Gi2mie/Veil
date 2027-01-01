@@ -33,8 +33,8 @@
     <string name="about_version">版本 %1$s · 构建 %2$d</string>
     <string name="release_notes">更新日志（俄语）</string>
     <string name="github_releases">GitHub 发布页</string>
-    <string name="about_tor">Veil 将通过 Tor 查询 GitHub 发布记录。更新需手动安装。</string>
-    <string name="about_direct">VPN 已关闭，检查时会直接连接 GitHub。需要手动安装。</string>
+    <string name="about_tor">通过 Tor 连接 GitHub。安装需要在 Android 中确认。</string>
+    <string name="about_direct">VPN 已关闭，Veil 直连 GitHub。安装需要在 Android 中确认。</string>
     <string name="update_check">检查更新</string>
     <string name="update_changed">VPN 状态已更改，请重新打开此面板。</string>
     <string name="update_wait">请等待 Tor 连接后重试。</string>
@@ -55,4 +55,16 @@
     <string name="licenses_search">按名称或版本搜索</string>
     <string name="licenses_failed">无法打开许可证，请重试。</string>
     <string name="legal_back">返回</string>
+    <string name="direct_site">直连，不使用 Tor</string>
+    <string name="direct_hint">仅对指定域名生效，不包括子域名。网站会看到你的 IP，DNS 查询使用普通网络。</string>
+    <string name="why_exception">%1$s 命中精确例外规则，使用直连。</string>
+    <string name="fastest_exit">自动 · %1$s 延迟最低</string>
+    <string name="auto_help">自动模式先由 Tor 选择，测完所有出口国家和地区后优先使用延迟最低的出口。</string>
+    <string name="download_update">下载更新 · %1$s</string>
+    <string name="install_update">安装更新 · %1$s</string>
+    <string name="download_progress">正在下载 · %1$d%%</string>
+    <string name="download_failed">下载失败。请检查网络后重试。</string>
+    <string name="update_incompatible">APK 文件、包名、版本或签名验证失败。已停止安装。</string>
+    <string name="allow_install">如有提示，请允许从 Veil 安装应用并确认更新。</string>
+    <string name="install_failed">无法打开安装程序。请前往 GitHub 发布页手动安装。</string>
 </resources>

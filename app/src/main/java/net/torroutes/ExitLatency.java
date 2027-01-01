@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 final class ExitLatency {
     private static final long MAX_AGE_MS = 30 * 60_000;
@@ -46,17 +47,41 @@ final class ExitLatency {
         return result;
     }
 
+    static final class Round {
+        private String candidate;
+        private long best = Long.MAX_VALUE;
+
+        void sample(String country, long millis) {
+            if (millis > 0 && millis < best) {
+                best = millis;
+                candidate = country;
+            }
+        }
+
+        String winner(int completed, int total) {
+            return total > 0 && completed == total ? candidate : null;
+        }
+    }
+
     static final class Survey implements Closeable, TorEngine.SocketRegistration {
         private final BooleanSupplier networkAvailable;
         private volatile boolean cancelled;
         volatile boolean done;
         volatile int completed;
         volatile int total;
-        volatile boolean successful;
+        final Round round = new Round();
+        private String winner;
 
-        Survey(Context context, BridgeProfile profile, BooleanSupplier networkAvailable) {
+        String fastest() {
+            return done && !cancelled ? winner : null;
+        }
+
+        Survey(Context context, BridgeProfile profile, BooleanSupplier networkAvailable, Consumer<Survey> finished) {
             this.networkAvailable = networkAvailable;
-            surveys.execute(() -> run(context, profile));
+            surveys.execute(() -> {
+                run(context, profile);
+                if (fastest() != null) finished.accept(this);
+            });
         }
 
         private void run(Context context, BridgeProfile profile) {
@@ -64,13 +89,16 @@ final class ExitLatency {
             try {
                 check();
                 engine.start();
-                long deadline = SystemClock.elapsedRealtime() + 45_000;
+                long deadline = SystemClock.elapsedRealtime() + (profile.lines.isEmpty() ? 90_000 : 150_000);
                 while (!engine.networkReady()) {
                     check();
-                    if (SystemClock.elapsedRealtime() >= deadline) return;
+                    if (SystemClock.elapsedRealtime() >= deadline)
+                        throw new java.net.SocketTimeoutException("Exit survey bootstrap timeout");
                     SystemClock.sleep(200);
                 }
-                successful = engine.measureExitCountries(this);
+                engine.measureExitCountries(this);
+                check();
+                winner = round.winner(completed, total);
             } catch (IOException | RuntimeException error) {
                 if (!cancelled) Diagnostics.failure("Tor", "Замер задержки выходов", error);
             } finally {

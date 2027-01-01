@@ -118,6 +118,15 @@ public final class MainActivity extends Activity {
     private TextView batchButton;
     private ImageButton aboutButton;
     private LinearLayout settingsCard;
+    private LinearLayout updateBanner;
+    private TextView downloadButton, updateDetail;
+    private ReleaseCheck update;
+    private String installedNotes = "";
+    private long nextReleaseCheck;
+    private boolean checkingRelease;
+    private final List<Consumer<String>> releaseCallbacks = new ArrayList<>();
+    private boolean resumed;
+    private static final int ALLOW_INSTALL = 14;
     private ScrollView scroll;
     private ImageView headerLogo;
     private TextView sectionTitle;
@@ -151,6 +160,7 @@ public final class MainActivity extends Activity {
     private SessionUsage.Snapshot previousUsage;
     private VeilSheet usageSheet;
     private final Map<String, TextView> siteConnections = new HashMap<>();
+    private Set<String> listedDirect = Collections.emptySet();
     private Set<String> listedDomains = Collections.emptySet();
     private List<InstalledApp> installedApps;
     private Set<String> installedBrowsers = Collections.emptySet();
@@ -222,6 +232,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         if (VeilTheme.read(this).light != theme.light) {
             recreate();
             return;
@@ -236,6 +247,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        resumed = false;
         super.onPause();
         VeilWidget.refresh(this);
         swipeStage.finishMotion();
@@ -449,7 +461,7 @@ public final class MainActivity extends Activity {
                 Rules.RoutingState state = RouteVpn.activeRouting();
                 if (state == null) state = rules.routingState();
                 String counts = getString(R.string.node_counts, Collections.frequency(state.apps.values(), Rules.ALL),
-                        state.domains.size());
+                        state.domains.size() + state.directSites.size());
                 setText(detail, pendingRules ? counts + "\n" + getString(R.string.pending_hint) : counts);
             } else if (index == 1) {
                 setText(head, Traffic.running ? UiMessages.display(this, Traffic.status) : getString(R.string.vpn_off));
@@ -616,7 +628,9 @@ public final class MainActivity extends Activity {
             available.addAll(installedApps);
             available.sort(Comparator.comparing(a -> !enabled.contains(a.packageName)));
         } else {
-            for (String site : new TreeSet<>(before.domains)) {
+            TreeSet<String> allSites = new TreeSet<>(before.domains);
+            allSites.addAll(before.directSites);
+            for (String site : allSites) {
                 available.add(new InstalledApp(site, IDN.toUnicode(site), null));
                 enabled.add(site);
             }
@@ -668,6 +682,7 @@ public final class MainActivity extends Activity {
                 description.addView(text(option.label, 15, theme.text, true), match());
                 String code = apps ? before.countries.forApp(key) : before.countries.forSite(key);
                 String note = apps ? (enabled.contains(key) ? getString(R.string.veil_all_tcp) : key)
+                        : before.directSites.contains(key) ? getString(R.string.direct)
                         : key.endsWith(".onion") ? getString(R.string.onion_service) : getString(R.string.auto);
                 if (code != null) note = getString(R.string.site_exit, ExitCountryPicker.label(MainActivity.this, code));
                 description.addView(text(note, 12, theme.muted, false), match());
@@ -728,7 +743,9 @@ public final class MainActivity extends Activity {
         content.addView(text(count, 15, theme.accent, true), margins(0, 0, 8));
         if (apps) content.addView(settingsItem(RouteGlyph.SHIELD, getString(R.string.veil_all_tcp), null,
                 () -> confirmBatch(list, actions, keys, true, RuleBatch.ENABLE, null)), match());
-        if (apps || keys.stream().noneMatch(k -> k.endsWith(".onion"))) {
+        if (!apps && !Collections.disjoint(keys, rules.directSites())) {
+            content.addView(text(getString(R.string.direct_hint), 14, theme.muted, false), margins(0, 8, 8));
+        } else if (apps || keys.stream().noneMatch(k -> k.endsWith(".onion"))) {
             content.addView(settingsItem(RouteGlyph.COUNTRY, getString(R.string.exit_country), null,
                     () -> ExitCountryPicker.forGroup(this, rules, apps, count,
                             code -> confirmBatch(list, actions, keys, apps, RuleBatch.COUNTRY, code))), match());
@@ -1227,7 +1244,9 @@ public final class MainActivity extends Activity {
         siteConnections.clear();
         body.removeAllViews();
         TreeSet<String> domains = rules.domains();
-        listedDomains = domains;
+        listedDomains = new HashSet<>(domains);
+        listedDirect = rules.directSites();
+        domains.addAll(listedDirect);
         String query = siteFilter.trim().toLowerCase(Locale.ROOT);
         boolean running = Traffic.running;
         boolean ready = torReady();
@@ -1246,6 +1265,7 @@ public final class MainActivity extends Activity {
             LinearLayout site = column();
             site.setBackground(surface(theme.card, 20));
             site.setPadding(dp(12), dp(11), dp(12), dp(8));
+            boolean direct = listedDirect.contains(domain);
             boolean onion = domain.endsWith(".onion");
             String country = onion ? null : countries.forSite(domain);
             TextView flag = countryFlag();
@@ -1264,9 +1284,9 @@ public final class MainActivity extends Activity {
             LinearLayout titleRow = row();
             titleRow.setGravity(Gravity.TOP);
             titleRow.addView(ruleTitle(text(domain, 17, theme.text, true), flag), weighted());
-            String detail = onion ? getString(R.string.onion_service)
+            String detail = direct ? getString(R.string.direct) : onion ? getString(R.string.onion_service)
                     : getString(R.string.site_exit, ExitCountryPicker.label(this, country));
-            TextView badge = chip(detail, theme.tint, theme.accent);
+            TextView badge = chip(detail, direct ? theme.primary : theme.tint, direct ? theme.onPrimary : theme.accent);
             badge.setTextSize(10);
             badge.setMaxWidth(dp(108));
             badge.setPadding(dp(7), dp(4), dp(7), dp(4));
@@ -1280,7 +1300,7 @@ public final class MainActivity extends Activity {
                 TextView recent = text("", 11, theme.muted, false);
                 siteConnections.put(domain, recent);
                 connection.addView(recent, weighted());
-                addLatency(connection, domain);
+                if (!direct) addLatency(connection, domain);
                 details.addView(connection, margins(0, 2, 0));
             }
             intro.addView(details, weighted());
@@ -1295,15 +1315,15 @@ public final class MainActivity extends Activity {
                     () -> editDomain(domain));
             addSiteAction(actions, RouteGlyph.DELETE, R.string.rule_delete_short, getString(R.string.delete_rule),
                     () -> confirmDeleteDomain(domain));
-            if (!onion) {
+            if (!onion && !direct) {
                 addSiteAction(actions, RouteGlyph.COUNTRY, R.string.rule_country_short,
                         getString(R.string.app_exit_country, domain), () -> chooseExitCountry(domain, domain, false));
             }
-            if (ready && RouteVpn.hasActiveRule(domain, false)) {
+            if (!direct && ready && RouteVpn.hasActiveRule(domain, false)) {
                 addSiteAction(actions, RouteGlyph.NEW_EXIT, R.string.rule_rotate_short,
                         getString(R.string.app_new_exit, domain), () -> rotateExit(domain, false));
             }
-            addSiteAction(actions, RouteGlyph.COPY_OPEN, R.string.rule_open_short,
+            if (!direct) addSiteAction(actions, RouteGlyph.COPY_OPEN, R.string.rule_open_short,
                     getString(R.string.copy_launch_browser), () -> openSiteInTorBrowser(domain));
             site.addView(actions, match());
             body.addView(site, margins(0, 0, 12));
@@ -1317,8 +1337,7 @@ public final class MainActivity extends Activity {
         if (siteConnections.isEmpty()) return;
         Map<String, Traffic.Entry> latest = new HashMap<>();
         for (Traffic.Entry entry : Traffic.latest()) {
-            if (!entry.tor) continue;
-            String domain = Rules.matchingDomain(listedDomains, entry.host);
+            String domain = listedDirect.contains(entry.host) ? entry.host : Rules.matchingDomain(listedDomains, entry.host);
             if (domain != null) latest.putIfAbsent(domain, entry);
         }
         siteConnections.forEach((domain, view) -> {
@@ -1396,6 +1415,13 @@ public final class MainActivity extends Activity {
         LinearLayout container = column();
         container.setPadding(dp(22), dp(8), dp(22), 0);
         container.addView(edit, match());
+        CheckBox direct = option(R.string.direct_site);
+        direct.setChecked(!adding && rules.directSites().contains(domain));
+        container.addView(direct, match());
+        TextView hint = text(getString(R.string.direct_hint), 13, theme.muted, false);
+        hint.setVisibility(direct.isChecked() ? View.VISIBLE : View.GONE);
+        direct.setOnCheckedChangeListener((box, checked) -> hint.setVisibility(checked ? View.VISIBLE : View.GONE));
+        container.addView(hint, match());
         if (adding) container.addView(text(getString(R.string.batch_hint), 13, theme.muted, false), margins(0, 8, 0));
         TextView error = text("", 13, theme.light ? 0xFF8A2648 : 0xFFFFA8BE, false);
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1423,13 +1449,15 @@ public final class MainActivity extends Activity {
                 message = getString(R.string.invalid_line, batch.errorLine);
             } else if (batch.domains.isEmpty() || (!adding && batch.domains.size() != 1)) {
                 message = getString(R.string.domain_hint);
+            } else if (direct.isChecked() && batch.domains.stream().anyMatch(host -> host.endsWith(".onion"))) {
+                message = getString(R.string.why_onion);
             } else if (adding) {
-                int saved = rules.addDomains(batch.domains);
+                int saved = rules.addDomains(batch.domains, direct.isChecked());
                 if (saved == 0) message = getString(R.string.domain_already_exists);
                 else if (batch.domains.size() > 1) toast(getString(R.string.batch_added, saved));
             } else {
                 String host = batch.domains.iterator().next();
-                if (!rules.renameDomain(domain, host)) message = getString(R.string.domain_already_exists);
+                if (!rules.editDomain(domain, host, direct.isChecked())) message = getString(R.string.domain_already_exists);
             }
             if (message != null) {
                 error.setText(message);
@@ -1535,7 +1563,7 @@ public final class MainActivity extends Activity {
         }
         sheet.addAction(R.string.close, false, sheet::dismiss);
         String domain = Rules.parseDomain(entry.host);
-        if (domain != null && Rules.matchingDomain(rules.domains(), domain) == null) {
+        if (domain != null && !rules.directSites().contains(domain) && Rules.matchingDomain(rules.domains(), domain) == null) {
             sheet.addAction(R.string.add_site, true, () -> {
                 sheet.dismiss();
                 rules.addDomain(domain);
@@ -1754,6 +1782,7 @@ public final class MainActivity extends Activity {
 
     private void sync() {
         updateUsage();
+        if (tab == SETTINGS) syncUpdate();
         String current = Traffic.status;
         boolean running = Traffic.running;
         boolean tunnelReady = running && Traffic.capturing;
@@ -1825,6 +1854,7 @@ public final class MainActivity extends Activity {
             List<Traffic.Latency> latencies = ready ? Traffic.latestLatencies() : Collections.emptyList();
             Map<String, Long> times = new HashMap<>();
             for (Traffic.Latency sample : latencies) {
+                if (listedDirect.contains(sample.host)) continue;
                 String domain = Rules.matchingDomain(listedDomains, sample.host);
                 if (domain != null) times.putIfAbsent(domain, sample.millis);
             }
@@ -1838,7 +1868,7 @@ public final class MainActivity extends Activity {
         pendingRules = RouteVpn.hasPendingRules(rules);
         if (pendingBar == null) return;
         int appCount = Collections.frequency(rules.appModes(installedBrowsers).values(), Rules.ALL);
-        int domainsCount = rules.domains().size();
+        int domainsCount = rules.domains().size() + rules.directSites().size();
         ((RuleTabs) ruleNav.getChildAt(0)).setCounts(appCount, domainsCount);
         pendingBar.setVisibility(pendingRules ? View.VISIBLE : View.GONE);
     }
@@ -1872,6 +1902,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == ALLOW_INSTALL) {
+            if (getPackageManager().canRequestPackageInstalls()) installUpdate();
+            else toast(getString(R.string.allow_install));
+            return;
+        }
         if (requestCode == EXPORT_SETTINGS) {
             byte[] bytes = pendingExport;
             pendingExport = null;
@@ -2076,10 +2111,16 @@ public final class MainActivity extends Activity {
         }, "routes-import").start();
     }
 
+    private String directWarning(SettingsBackup backup) {
+        return backup.directSites.isEmpty() ? "" : "\n\n" + getString(R.string.direct_hint)
+                + "\n" + String.join(", ", backup.directSites);
+    }
+
     private void confirmImport(SettingsBackup backup) {
         if (isFinishing() || isDestroyed() || locked()) return;
         new AlertDialog.Builder(this).setTitle(getString(R.string.restore_settings))
-                .setMessage(getString(R.string.restore_confirm, backup.apps.size(), backup.sites.size())
+                .setMessage(getString(R.string.restore_confirm, backup.apps.size(), backup.sites.size() + backup.directSites.size())
+                        + directWarning(backup)
                         + "\n\n" + getString(backup.bridges == null ? R.string.preserve_profiles : R.string.replace_profiles))
                 .setNegativeButton(getString(R.string.cancel), null)
                 .setPositiveButton(getString(R.string.import_action), (dialog, which) -> {
@@ -2171,6 +2212,23 @@ public final class MainActivity extends Activity {
 
         settingsSection(getString(R.string.veil_name));
         settingsRow(RouteGlyph.INFO, R.string.about_veil, text(ReleaseCheck.version(this), 13, theme.muted, false), this::about);
+        updateBanner = column();
+        updateBanner.setVisibility(View.GONE);
+        updateBanner.setBackground(shape(theme.tint, 15));
+        updateBanner.setPadding(dp(10), dp(8), dp(10), dp(6));
+        downloadButton = button("", theme.primary, theme.onPrimary);
+        buttonIcon(downloadButton, RouteGlyph.DOWNLOAD, theme.onPrimary);
+        downloadButton.setOnClickListener(v -> downloadUpdate());
+        updateBanner.addView(downloadButton, match());
+        updateDetail = text("", 13, theme.muted, false);
+        updateBanner.addView(updateDetail, margins(0, 6, 0));
+        TextView notes = button(getString(R.string.release_notes), Color.TRANSPARENT, theme.accent);
+        notes.setOnClickListener(v -> {
+            if (update != null) showNotes(update.version, update.notes);
+        });
+        updateBanner.addView(notes, match());
+        settingsCard.addView(updateBanner, 0, match());
+        if (!checkingRelease && SystemClock.elapsedRealtime() >= nextReleaseCheck) checkReleases(null);
         settingsRow(RouteGlyph.SEND, R.string.telegram_channel, text("@GimmieFiljy", 13, theme.muted, false),
                 () -> openLink("https://t.me/GimmieFiljy"));
         settingsRow(RouteGlyph.COPY_OPEN, R.string.author_socials, text("Gi2Link", 13, theme.muted, false),
@@ -2256,8 +2314,8 @@ public final class MainActivity extends Activity {
         VeilSheet confirm = protectedSheet(R.string.profile_apply);
         LinearLayout content = confirm.body();
         content.addView(text(name, 18, theme.text, true), match());
-        content.addView(text(getString(R.string.profile_summary, data.apps.size(), data.sites.size(),
-                getString(BridgeProfile.LABELS[data.bridges.mode])), 15, theme.accent, true), margins(0, 6, 12));
+        content.addView(text(getString(R.string.profile_summary, data.apps.size(), data.sites.size() + data.directSites.size(),
+                getString(BridgeProfile.LABELS[data.bridges.mode])) + directWarning(data), 15, theme.accent, true), margins(0, 6, 12));
         content.addView(text(getString(R.string.profile_warning), 14, theme.muted, false), match());
         confirm.addAction(R.string.cancel, false, confirm::dismiss);
         confirm.addAction(R.string.apply_now, true, () -> {
@@ -2341,30 +2399,109 @@ public final class MainActivity extends Activity {
             }
             result.setText(R.string.update_checking);
             check.setEnabled(false);
-            String version = ReleaseCheck.installed(this).versionName;
-            boolean tests = getPackageName().endsWith(".test") || getPackageName().endsWith(".qa");
-            new Thread(() -> {
-                String message;
-                try {
-                    String response = viaTor ? RouteVpn.releasesViaTor() : ReleaseCheck.direct();
-                    ReleaseCheck latest = ReleaseCheck.latest(response, version, tests);
-                    message = latest == null ? getString(R.string.update_empty) :
-                            getString(latest.newer ? R.string.update_available : R.string.update_current, latest.version)
-                                    + (latest.preview ? " · " + getString(R.string.update_preview) : "");
-                } catch (ReleaseCheck.Limited e) {
-                    message = getString(R.string.update_limited);
-                } catch (IOException | org.json.JSONException | RuntimeException e) {
-                    message = getString(R.string.update_error);
-                }
-                String finalMessage = message;
-                runOnUiThread(() -> {
-                    if (isDestroyed() || !sheet.isShowing()) return;
-                    result.setText(finalMessage);
-                    check.setEnabled(true);
-                });
-            }, "veil-releases").start();
+            checkReleases(message -> {
+                if (!sheet.isShowing()) return;
+                result.setText(message);
+                check.setEnabled(true);
+            });
         });
         sheet.show();
+    }
+
+    private void checkReleases(Consumer<String> result) {
+        boolean viaTor = Traffic.running;
+        if (checkingRelease) {
+            if (result != null) releaseCallbacks.add(result);
+            return;
+        }
+        if (viaTor && (!Traffic.capturing || Traffic.onlineSince == 0)) {
+            if (result != null) result.accept(getString(R.string.update_wait));
+            return;
+        }
+        if (result != null) releaseCallbacks.add(result);
+        checkingRelease = true;
+        String version = ReleaseCheck.installed(this).versionName;
+        boolean tests = getPackageName().endsWith(".test") || getPackageName().endsWith(".qa");
+        new Thread(() -> {
+            try {
+                String response = ReleaseCheck.releases(viaTor);
+                ReleaseCheck latest = ReleaseCheck.latest(response, version, tests);
+                String notes = ReleaseCheck.installedNotes(response, version, viaTor);
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    installedNotes = notes;
+                    update = latest != null && latest.newer && latest.apkName != null ? latest : null;
+                    String message = latest == null ? getString(R.string.update_empty) :
+                            getString(latest.newer ? R.string.update_available : R.string.update_current, latest.version)
+                                    + (latest.preview ? " · " + getString(R.string.update_preview) : "");
+                    finishCheck(message);
+                });
+            } catch (IOException | org.json.JSONException | RuntimeException e) {
+                runOnUiThread(() -> finishCheck(getString(e instanceof ReleaseCheck.Limited
+                        ? R.string.update_limited : R.string.update_error)));
+            }
+        }, "veil-releases").start();
+    }
+
+    private void finishCheck(String message) {
+        checkingRelease = false;
+        nextReleaseCheck = SystemClock.elapsedRealtime() + 300_000;
+        if (isDestroyed()) return;
+        if (tab == SETTINGS) syncUpdate();
+        for (Consumer<String> callback : releaseCallbacks) callback.accept(message);
+        releaseCallbacks.clear();
+    }
+
+    private void syncUpdate() {
+        if (updateBanner == null) return;
+        if (!checkingRelease && nextReleaseCheck == 0 && Traffic.running && Traffic.capturing && Traffic.onlineSince != 0)
+            checkReleases(null);
+        updateBanner.setVisibility(update == null ? View.GONE : View.VISIBLE);
+        if (update == null) return;
+        UpdateDownload job = UpdateDownload.current;
+        if (job != null && !job.release.version.equals(update.version)) job = null;
+        boolean ready = job != null && job.ready && UpdateProvider.file(this).isFile();
+        boolean busy = job != null && !job.ready && job.error == 0;
+        downloadButton.setEnabled(!busy);
+        setText(downloadButton, busy ? getString(R.string.download_progress, job.percent)
+                : getString(ready ? R.string.install_update : R.string.download_update, update.version));
+        setText(updateDetail, getString(job != null && job.error != 0 ? job.error :
+                ready ? R.string.allow_install : Traffic.running ? R.string.about_tor : R.string.about_direct));
+        if (ready && !job.prompted && resumed && hasWindowFocus()) {
+            job.prompted = true;
+            installUpdate();
+        }
+    }
+
+    private void downloadUpdate() {
+        if (update == null) return;
+        UpdateDownload job = UpdateDownload.current;
+        if (job != null && job.ready && job.release.version.equals(update.version) && UpdateProvider.file(this).isFile()) {
+            installUpdate();
+            return;
+        }
+        if (Traffic.running && (!Traffic.capturing || Traffic.onlineSince == 0)) {
+            toast(getString(R.string.update_wait));
+            return;
+        }
+        UpdateDownload.start(this, update);
+        syncUpdate();
+    }
+
+    private void installUpdate() {
+        UpdateDownload job = UpdateDownload.current;
+        if (job == null || !job.ready || !UpdateProvider.file(this).isFile()) return;
+        try {
+            if (!getPackageManager().canRequestPackageInstalls()) {
+                startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())), ALLOW_INSTALL);
+                return;
+            }
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateProvider.uri(this), UpdateProvider.TYPE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            toast(getString(R.string.install_failed));
+        }
     }
 
     private void legalInfo() {
@@ -2480,25 +2617,43 @@ public final class MainActivity extends Activity {
     }
 
     private void changeLog() {
-        VeilSheet sheet = new VeilSheet(this, theme, R.string.release_notes, true);
-        LinearLayout content = sheet.body();
-        content.addView(text(ReleaseCheck.version(this), 14, theme.muted, false), match());
-        try (java.io.BufferedReader notes = new java.io.BufferedReader(
-                new java.io.InputStreamReader(getAssets().open("CHANGELOG.md"), java.nio.charset.StandardCharsets.UTF_8))) {
-            for (String line; (line = notes.readLine()) != null;) {
-                if (line.trim().isEmpty() || line.startsWith("# ")) continue;
-                boolean heading = line.startsWith("## ");
-                String value = line.replaceFirst("^## ", "").replaceFirst("^- ", "• ").replace("\u0060", "");
-                TextView label = text(value, heading ? 17 : 14, heading ? theme.accent : theme.text, heading);
-                label.setAccessibilityHeading(heading);
-                label.setLineSpacing(dp(2), 1);
-                content.addView(label, margins(0, heading ? 13 : 4, 6));
-            }
-        } catch (IOException e) {
-            content.addView(text(getString(R.string.notes_failed), 15, theme.muted, false));
+        String notes = installedNotes;
+        if (notes.isEmpty()) {
+            try (java.io.BufferedReader input = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(getAssets().open("CHANGELOG.md"), java.nio.charset.StandardCharsets.UTF_8))) {
+                StringBuilder bundled = new StringBuilder();
+                for (String line; (line = input.readLine()) != null;) bundled.append(line).append('\n');
+                notes = bundled.toString();
+            } catch (IOException ignored) {}
         }
+        String version = ReleaseCheck.version(this);
+        VeilSheet sheet = showNotes(version, notes);
+        if (checkingRelease) releaseCallbacks.add(ignored -> {
+            if (sheet.isShowing() && !installedNotes.isEmpty()) renderNotes(sheet.body(), version, installedNotes);
+        });
+    }
+
+    private VeilSheet showNotes(String version, String notes) {
+        VeilSheet sheet = new VeilSheet(this, theme, R.string.release_notes, true);
+        renderNotes(sheet.body(), version, notes);
         sheet.addAction(R.string.close, true, sheet::dismiss);
         sheet.show();
+        return sheet;
+    }
+
+    private void renderNotes(LinearLayout content, String version, String notes) {
+        content.removeAllViews();
+        content.addView(text(version, 14, theme.muted, false), match());
+        if (notes.isEmpty()) content.addView(text(getString(R.string.notes_failed), 15, theme.muted, false));
+        for (String line : notes.split("\\r?\\n")) {
+            if (line.trim().isEmpty() || line.startsWith("# Veil ")) continue;
+            boolean heading = line.startsWith("#");
+            String value = line.replaceFirst("^#+ ", "").replaceFirst("^- ", "• ").replace("\u0060", "");
+            TextView label = text(value, heading ? 17 : 14, heading ? theme.accent : theme.text, heading);
+            label.setAccessibilityHeading(heading);
+            label.setLineSpacing(dp(2), 1);
+            content.addView(label, margins(0, heading ? 13 : 4, 6));
+        }
     }
 
     private void chooseAppearance() {

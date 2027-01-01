@@ -9,7 +9,7 @@ platform=${ANDROID_PLATFORM_JAR:-"$android_sdk/platforms/android-35/android.jar"
 go_cmd=${TORROUTES_GO:-go}
 ndk=${ANDROID_NDK_ROOT:-"$android_sdk/ndk/28.2.13676358"}
 llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-output=${1:-"$project/Veil-1.2.3-build22.apk"}
+output=${1:-"$project/Veil-1.2.4-build23.apk"}
 tor_version=0.4.9.17.1
 geo_version=0.4.9.16-1
 work="$build/work"
@@ -41,7 +41,7 @@ if [[ -n "$previous" ]]; then
     unzip -p "$previous" assets/geoip6 > "$work/package/assets/geoip6"
 else
     geo="$build/cache/tor-geoipdb_$geo_version.deb"
-    download "https://deb.debian.org/debian/pool/main/t/tor/tor-geoipdb_${geo_version}_all.deb" \
+    download "https://snapshot.debian.org/file/3dede809b43da8d412af432477a4af8fd4735152" \
         "$geo" 5f391e15eab804cd7810853d70bdc8415601dc14ee30ba8e2eaea7052a71f390
     dpkg-deb -x "$geo" "$work/geo"
     cp "$work/geo/usr/share/tor/geoip" "$work/geo/usr/share/tor/geoip6" "$work/package/assets/"
@@ -95,7 +95,12 @@ cp "$project/CHANGELOG.md" "$work/package/assets/CHANGELOG.md"
 )
 
 "$tools/aapt2" compile --dir "$project/app/src/main/res" -o "$work/resources.zip"
-"$tools/aapt2" link -I "$platform" --manifest "$project/app/src/main/AndroidManifest.xml" \
+manifest="$project/app/src/main/AndroidManifest.xml"
+if [[ ${VEIL_SIDE_BY_SIDE:-0} == 1 ]]; then
+    sed 's/net\.torroutes\.app\([".]\)/net.torroutes.app.test\1/g' "$manifest" > "$work/AndroidManifest.xml"
+    manifest="$work/AndroidManifest.xml"
+fi
+"$tools/aapt2" link -I "$platform" --manifest "$manifest" \
     --custom-package net.torroutes --java "$work/gen" -o "$work/unsigned.apk" "$work/resources.zip"
 mapfile -d '' -t sources < <(find "$project/app/src/main/java" "$work/gen" -name '*.java' -print0)
 if [[ -n ${TORROUTES_ECJ_JAR:-} ]]; then

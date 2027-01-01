@@ -95,6 +95,7 @@ final class ExitCountryPicker {
         body.addView(target, spacing(owner, 0, 9));
 
         TextView info = VeilSheet.label(owner, owner.getString(R.string.country_picker_help) + "\n"
+                + owner.getString(R.string.auto_help) + "\n"
                 + owner.getString(app ? R.string.country_app_help : R.string.country_site_help), 13, theme.muted, false);
         body.addView(info, spacing(owner, 0, 12));
 
@@ -197,7 +198,7 @@ final class ExitCountryPicker {
         list.setOnItemClickListener((parent, row, position, id) -> select.accept(visible.get(position)));
 
         Handler handler = new Handler(Looper.getMainLooper());
-        ExitLatency.Survey[] survey = new ExitLatency.Survey[1];
+        ExitLatency.Survey[] survey = {RouteVpn.currentSurvey()};
         Button measure = dialog.addAction(R.string.measure_exit_latency, true, null);
         if (Traffic.privateMode) {
             measure.setVisibility(View.GONE);
@@ -226,9 +227,15 @@ final class ExitCountryPicker {
                     filter.run();
                 }
                 ExitLatency.Survey active = survey[0];
+                if (active != null && !Traffic.privateMode) {
+                    measure.setEnabled(active.done);
+                    progress.setVisibility(View.VISIBLE);
+                }
                 if (active != null) {
                     if (active.done) {
-                        progress.setText(active.successful ? R.string.country_latency_done : R.string.country_latency_failed);
+                        String winner = active.fastest();
+                        progress.setText(winner == null ? owner.getString(R.string.country_latency_failed)
+                                : owner.getString(R.string.fastest_exit, label(owner, winner)));
                         survey[0] = null;
                         measure.setEnabled(true);
                     } else {
@@ -242,7 +249,6 @@ final class ExitCountryPicker {
         };
         dialog.setOnDismissListener(ignored -> {
             handler.removeCallbacks(refresh);
-            if (survey[0] != null) survey[0].close();
         });
         body.setFocusableInTouchMode(true);
         body.requestFocus();

@@ -24,12 +24,19 @@ final class SettingsBackup {
 
     final Map<String, Integer> apps;
     final Set<String> sites;
+    final Set<String> directSites;
     final Rules.BridgeSettings bridges;
     final boolean autoBrowser;
     final Rules.ExitCountries exitCountries;
 
     SettingsBackup(Map<String, Integer> apps, Set<String> sites, Rules.BridgeSettings bridges,
                    boolean autoBrowser, Rules.ExitCountries exitCountries) {
+        this(apps, sites, bridges, autoBrowser, exitCountries, Collections.emptySet());
+    }
+
+    SettingsBackup(Map<String, Integer> apps, Set<String> sites, Rules.BridgeSettings bridges,
+                   boolean autoBrowser, Rules.ExitCountries exitCountries, Set<String> directSites) {
+        this.directSites = Collections.unmodifiableSet(new TreeSet<>(directSites));
         this.apps = Collections.unmodifiableMap(new LinkedHashMap<>(apps));
         this.sites = Collections.unmodifiableSet(new TreeSet<>(sites));
         this.bridges = bridges;
@@ -42,6 +49,7 @@ final class SettingsBackup {
         data.put("format", includeBridges ? FULL : RULES_ONLY);
         data.put("apps", new JSONObject(apps));
         data.put("sites", new JSONArray(sites));
+        data.put("directSites", new JSONArray(directSites));
         if (includeBridges) {
             if (bridges == null) throw new JSONException("No connection settings");
             data.put("method", bridges.mode);
@@ -104,10 +112,21 @@ final class SettingsBackup {
             sites.add(domain);
         }
 
+        Set<String> directSites = new TreeSet<>();
+        if (data.has("directSites")) {
+            JSONArray exceptions = data.getJSONArray("directSites");
+            for (int i = 0; i < exceptions.length(); i++) {
+                Object item = exceptions.get(i);
+                String host = item instanceof String ? Rules.parseDomain((String) item) : null;
+                if (host == null || !host.equals(item) || host.endsWith(".onion") || sites.contains(host))
+                    throw new JSONException("Invalid direct site");
+                directSites.add(host);
+            }
+        }
         Rules.ExitCountries countries = new Rules.ExitCountries(
                 readCountries(data, "appExitCountries", sites, true),
                 readCountries(data, "siteExitCountries", sites, false));
-        if (format == RULES_ONLY) return new SettingsBackup(apps, sites, null, false, countries);
+        if (format == RULES_ONLY) return new SettingsBackup(apps, sites, null, false, countries, directSites);
 
         int method = readInteger(data, "method");
         if (method < BridgeProfile.AUTO || method > BridgeProfile.ORBOT) {
@@ -137,7 +156,7 @@ final class SettingsBackup {
         if (!(auto instanceof Boolean)) throw new JSONException("Проверь параметр запуска Tor Browser");
 
         // Consent to switching profiles is local to this device and is never imported.
-        return new SettingsBackup(apps, sites, new Rules.BridgeSettings(method, active, primary, backup), (Boolean) auto, countries);
+        return new SettingsBackup(apps, sites, new Rules.BridgeSettings(method, active, primary, backup), (Boolean) auto, countries, directSites);
     }
 
     private static Map<String, String> readCountries(JSONObject data, String key, Set<String> sites,

@@ -137,12 +137,12 @@ public final class RouteVpn extends VpnService {
         return current == null ? null : current.routing;
     }
 
-    static String releasesViaTor() throws IOException {
+    static <T> T githubViaTor(String host, TorCheck.Request<T> request) throws IOException {
         RouteVpn service = runningService;
         Session session = service == null ? null : service.active;
         if (session == null || !Traffic.capturing || Traffic.onlineSince == 0)
             throw new IOException("Tor unavailable");
-        return session.fetchReleases();
+        return session.fetchRelease(host, request);
     }
 
     static boolean applyingRules() {
@@ -160,6 +160,12 @@ public final class RouteVpn extends VpnService {
         RouteVpn service = runningService;
         Session session = service == null ? null : service.active;
         return session != null && session.hasActiveRule(key, app);
+    }
+
+    static ExitLatency.Survey currentSurvey() {
+        RouteVpn service = runningService;
+        Session session = service == null ? null : service.active;
+        return session == null ? null : session.survey;
     }
 
     static ExitLatency.Survey measureExitLatency() {
@@ -548,13 +554,31 @@ public final class RouteVpn extends VpnService {
                     && externalTor == null && engine != null && engine.networkReady();
         }
 
+        private volatile ExitLatency.Survey survey;
+
         private synchronized ExitLatency.Survey measureExitLatency() {
+            if (survey != null && !survey.done) return survey;
             BridgeProfile profile = countryProfile;
             if (profile == null || !canRotateForeground()) return null;
             long revision = networkRevision;
             TorEngine engine = tor;
-            return new ExitLatency.Survey(getApplicationContext(), profile,
-                    () -> isCheckCurrent(revision, engine, null));
+            return survey = new ExitLatency.Survey(getApplicationContext(), profile,
+                    () -> isCheckCurrent(revision, engine, null), this::prepareAutomaticExit);
+        }
+
+        // Warm up independently. An automatic choice must not block an ordinary Tor stream
+        // while its country client is starting (or restarting after being idle).
+        private synchronized boolean prepareAutomaticExit(ExitLatency.Survey round) {
+            String country = round.fastest();
+            if (survey != round || country == null || !canRotateForeground()) return false;
+            CountryEngine existing = countryEngines.get(country);
+            if (existing != null) return existing.engine.networkReady();
+            try {
+                releaseCountry(acquireCountry(country));
+            } catch (IOException unavailable) {
+                // Keep default Tor until a country slot is available.
+            }
+            return false;
         }
 
         private void rotateFromNotice(Intent intent) {
@@ -937,6 +961,10 @@ public final class RouteVpn extends VpnService {
                     cancelTimer();
                     retrying = false;
                     if (readyAt == 0) readyAt = SystemClock.elapsedRealtime();
+                    if (survey == null && (scopes.values().stream().anyMatch(s -> s.mode == Rules.ALL && s.country == null)
+                            || domains.stream().anyMatch(d -> !d.endsWith(".onion") && exitCountries.forSite(d) == null))) {
+                        measureExitLatency();
+                    }
                     if (!recorded && plan.selected.mode == BridgeProfile.CUSTOM) {
                         recorded = true;
                         rules.recordBridgeSuccess(plan.attempted());
@@ -1009,6 +1037,8 @@ public final class RouteVpn extends VpnService {
         }
 
         private synchronized void resetCountryEngines(BridgeProfile profile) {
+            if (survey != null) survey.close();
+            survey = null;
             countryProfile = profile;
             countryRevision++;
             for (CountryEngine slot : new ArrayList<>(countryEngines.values())) retireCountry(slot, false);
@@ -1056,7 +1086,7 @@ public final class RouteVpn extends VpnService {
                     if (!slot.retired) {
                         slot.bootstrapTimeout = TOR_WORK.schedule(() -> {
                             if (!slot.engine.networkReady()) retireCountry(slot, true);
-                        }, 90, TimeUnit.SECONDS);
+                        }, countryProfile != null && !countryProfile.lines.isEmpty() ? 150 : 90, TimeUnit.SECONDS);
                     }
                 }
             } catch (IOException | RuntimeException e) {
@@ -1071,7 +1101,7 @@ public final class RouteVpn extends VpnService {
                     synchronized (this) {
                         if (slot.users == 0) retireCountry(slot, false);
                     }
-                }, 2, TimeUnit.MINUTES);
+                }, 3, TimeUnit.MINUTES);
             }
         }
 
@@ -1167,7 +1197,7 @@ public final class RouteVpn extends VpnService {
                 Scope scope = connectionScope(source, sourcePort, destination, port);
                 String name = host.isEmpty() ? fields[2] : host;
                 String site = Rules.matchingDomain(domains, host);
-                boolean useTor = RouteReason.useTor(scope.mode, host, site);
+                boolean useTor = routing.useTor(scope.mode, host, site, scope == unknown);
                 route = useTor ? "Tor" : "Напрямую";
                 client.setSoTimeout(0);
                 if (!scope.streams.tryAcquire()) {
@@ -1252,7 +1282,7 @@ public final class RouteVpn extends VpnService {
         private void record(Scope scope, String name, boolean viaTor, String country,
                             String exitIp, String message, RouteProblem problem) {
             if (Traffic.privateMode || closed) return;
-            String site = Rules.matchingDomain(domains, name);
+            String site = !viaTor && routing.directSites.contains(name) ? name : Rules.matchingDomain(domains, name);
             RouteReason why = RouteReason.from(viaTor, scope == unknown, scope.mode, name, site,
                     scope.country, exitCountries.forSite(site));
             Traffic.put(new Traffic.Entry(scope.key, scope.label, name, viaTor, country, exitIp, message, problem, why));
@@ -1296,6 +1326,19 @@ public final class RouteVpn extends VpnService {
                 if (country != null) {
                     throughCountryTor(client, scope, name, ip, host, port, country);
                     return;
+                }
+                ExitLatency.Survey active = survey;
+                String fastest = active == null ? null : active.fastest();
+                if (fastest != null && prepareAutomaticExit(active)) {
+                    try {
+                        throughCountryTor(client, scope, name, ip, host, port, fastest);
+                        return;
+                    } catch (IOException unavailable) {
+                        // Only pre-bridge failures reach here. Never retry a fixed country or replay data.
+                        if (closed || networkChanging || survey != active) throw unavailable;
+                        active.close();
+                        Diagnostics.event("Tor", "Быстрый выход недоступен, возвращаемся к обычному выбору Tor");
+                    }
                 }
             }
             ExternalTor proxy = externalTor;
@@ -1669,25 +1712,25 @@ public final class RouteVpn extends VpnService {
             return result;
         }
 
-        private String fetchReleases() throws IOException {
+        private <T> T fetchRelease(String host, TorCheck.Request<T> request) throws IOException {
             long revision = networkRevision;
             TorEngine engine = tor;
             ExternalTor proxy = externalTor;
             if (!isCheckCurrent(revision, engine, proxy) || torQueued.get()) throw new IOException("Connection changed");
             String isolation = token("veil-releases");
-            String result;
+            T result;
             if (proxy != null) {
-                Socket socket = proxy.open(isolation, "", ReleaseCheck.HOST, 443, 12_000);
-                try { result = ReleaseCheck.fetch(socket); }
+                Socket socket = proxy.open(isolation, "", host, 443, 12_000);
+                try { result = request.run(socket); }
                 finally { proxy.release(socket); }
             } else {
                 if (engine == null || !engine.networkReady()) throw new IOException("Tor not ready");
-                TorEngine.Target target = new TorEngine.Target(ReleaseCheck.HOST, (a, b, c) -> {}, false);
-                LocalSocket upstream = engine.connectTarget(target, isolation, "", ReleaseCheck.HOST, 443,
+                TorEngine.Target target = new TorEngine.Target(host, (a, b, c) -> {}, false);
+                LocalSocket upstream = engine.connectTarget(target, isolation, "", host, 443,
                         12_000, s -> { if (closed) throw new IOException("Session closed"); });
                 try {
                     if (!register(upstream)) throw new IOException("Session closed");
-                    result = TorCheck.withSocket(upstream, workers, ReleaseCheck::fetch);
+                    result = TorCheck.withSocket(upstream, workers, request);
                 } finally { release(upstream); }
             }
             if (!isCheckCurrent(revision, engine, proxy)) throw new IOException("Connection changed");

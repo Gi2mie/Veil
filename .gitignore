@@ -1,11 +1,44 @@
-/.build/
-/Veil-*.apk
-/Veil-*-Source.zip
+# Личные файлы и ключи подписи
+/не публиковать/
+/.aws/
 *.keystore
 *.jks
 *.p12
 *.pfx
+*.pk8
+*.key
+*.pem
 *Signing.password.txt
 keystore.properties
+key.properties
 .env
+.env.*
+!.env.example
+
+# Экспорт настроек Veil
 Veil-settings.json
+Veil-rules.json
+*.veil
+
+# Локальные настройки IDE и инструментов
+/.agents/
+/.codex/
+.idea/
+*.iml
+local.properties
+.gradle/
+.cxx/
+.externalNativeBuild/
+
+# Сборки и отдельные файлы релизов
+/.build/
+/build/
+/app/build/
+*.apk
+*.apk.sha256
+*.apk.idsig
+*.aab
+/Veil-*-Source.zip
+/THIRD_PARTY_LICENSES.txt
+/Список изменений.md
+/SHA256SUMS.txt
