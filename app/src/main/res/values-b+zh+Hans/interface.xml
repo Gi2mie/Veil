@@ -56,8 +56,9 @@
     <string name="licenses_failed">无法打开许可证，请重试。</string>
     <string name="legal_back">返回</string>
     <string name="direct_site">直连，不使用 Tor</string>
-    <string name="direct_hint">仅对指定域名生效，不包括子域名。网站会看到你的 IP，DNS 查询使用普通网络。</string>
-    <string name="why_exception">%1$s 命中精确例外规则，使用直连。</string>
+    <string name="direct_hint">此域名及其子域名将使用直连，除非有更具体的规则。网站会看到你的 IP，DNS 查询使用普通网络。</string>
+    <string name="why_exception">已应用 %1$s 及其子域名的直连规则。</string>
+    <string name="why_site_auto">此网站使用自动模式，忽略应用设置的出口国家。</string>
     <string name="fastest_exit">自动 · %1$s 延迟最低</string>
     <string name="auto_help">自动模式先由 Tor 选择，测完所有出口国家和地区后优先使用延迟最低的出口。</string>
     <string name="download_update">下载更新 · %1$s</string>

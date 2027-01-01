@@ -135,20 +135,27 @@ public final class DeviceTests {
         check(amounts.apps.get(0).down == 33000, "usage snapshot is isolated");
 
         Rules.RoutingState route = new Rules.RoutingState(settings.apps, settings.sites, settings.exitCountries);
-        check(!route.useTor(Rules.DOMAINS, "other.net", null, false)
-                && RouteReason.from(false, false, Rules.DOMAINS, "other.net", null, "DE", null).country == null,
-                "unmatched site uses direct route without exit override");
-        check(route.useTor(Rules.ALL, "other.net", null, false) && route.useTor(Rules.DOMAINS, "", null, false)
-                && route.useTor(Rules.DOMAINS, "name.onion", null, false), "full rule, unknown IP and onion stay on Tor");
-        RouteReason domain = RouteReason.from(true, false, Rules.DOMAINS, "m.example.org", "example.org", "NL", "DE");
-        check(domain.reason == R.string.why_site && "example.org".equals(domain.site)
+        Rules.Route unmatched = route.route(Rules.DOMAINS, "other.net", false, "DE");
+        check(!unmatched.tor && unmatched.country == null, "unmatched site uses direct route without exit override");
+        Rules.Route all = route.route(Rules.ALL, "other.net", false, "NL");
+        Rules.Route onion = route.route(Rules.DOMAINS, "name.onion", false, "DE");
+        check(all.tor && route.route(Rules.DOMAINS, "", false, null).tor && onion.tor,
+                "full rule, unknown IP and onion stay on Tor");
+        Rules.Route fixed = route.route(Rules.DOMAINS, "m.example.org", false, "NL");
+        RouteReason domain = RouteReason.from(fixed, false, Rules.DOMAINS, "m.example.org");
+        check(fixed.tor && domain.reason == R.string.why_site && "example.org".equals(domain.site)
                 && domain.siteCountry && "DE".equals(domain.country), "explain domain and country precedence");
-        RouteReason all = RouteReason.from(true, false, Rules.ALL, "m.example.org", "example.org", "NL", null);
-        check(all.reason == R.string.why_all && !all.siteCountry && "NL".equals(all.country), "explain app rule");
-        check(RouteReason.from(true, true, Rules.ALL, "1.1.1.1", null, null, null).reason == R.string.why_unknown,
-                "explain unidentified app");
-        check(RouteReason.from(true, false, Rules.DOMAINS, "service.onion", null, "DE", null).country == null,
-                "onion service ignores exit country");
+        RouteReason whyAll = RouteReason.from(all, false, Rules.ALL, "other.net");
+        check(whyAll.reason == R.string.why_all && !whyAll.siteCountry && "NL".equals(whyAll.country),
+                "unmatched domain keeps app country");
+        Rules.Route auto = route.route(Rules.ALL, "sub.docs.example.org", false, "NL");
+        RouteReason whyAuto = RouteReason.from(auto, false, Rules.ALL, "sub.docs.example.org");
+        check(auto.tor && auto.country == null && "docs.example.org".equals(auto.site)
+                && whyAuto.reason == R.string.why_site && whyAuto.country == null,
+                "site Auto overrides both parent domain and full app country");
+        check(RouteReason.from(route.route(Rules.ALL, "", true, null), true, Rules.ALL, "1.1.1.1").reason
+                == R.string.why_unknown, "explain unidentified app");
+        check(onion.country == null, "onion service ignores exit country");
         String first = "obfs4 192.0.2.1:9", other = "obfs4 192.0.2.2:9";
         check(BridgeProfile.singleCheck(first).lines.equals(Collections.singletonList(first)), "single bridge isolated");
         try {
@@ -271,16 +278,32 @@ public final class DeviceTests {
         String host = "private.example.org";
         Set<String> direct = Collections.singleton(host);
         Rules.RoutingState rules = new Rules.RoutingState(state.apps, state.domains, state.countries, direct);
-        check(!rules.equals(state) && !rules.useTor(Rules.ALL, host, "example.org", false)
-                && !rules.useTor(Rules.DOMAINS, host, "example.org", false), "exact exception beats both Tor rules");
-        check(rules.useTor(Rules.ALL, "sub." + host, "example.org", false)
-                && rules.useTor(Rules.ALL, host, null, true) && rules.useTor(Rules.ALL, "", null, false),
-                "no bypass for subdomain, unknown owner or missing host");
-        check(RouteReason.from(false, false, Rules.ALL, host, host, "NL", null).reason == R.string.why_exception,
-                "explain direct exception");
-        check(RuleBatch.REMOVE.edit(rules, direct, false, null).equals(state), "remove exact exception");
+        check(!rules.equals(state) && !rules.route(Rules.ALL, host, false, "NL").tor
+                && !rules.route(Rules.DOMAINS, host, false, null).tor, "exception beats both Tor rules");
+        String sub = "cdn.sub." + host;
+        Rules.Route inherited = rules.route(Rules.ALL, sub, false, "NL");
+        check(!inherited.tor && inherited.country == null && host.equals(inherited.site)
+                && !rules.route(Rules.DOMAINS, sub, false, null).tor, "exception covers nested subdomains");
+        check("DE".equals(rules.route(Rules.ALL, "not" + host, false, "NL").country)
+                && "NL".equals(rules.route(Rules.ALL, host + ".net", false, "NL").country),
+                "exceptions respect domain label boundaries");
+        check(rules.route(Rules.ALL, sub, true, null).tor && rules.route(Rules.ALL, host, true, null).tor
+                && rules.route(Rules.ALL, "", false, null).tor, "no bypass for unknown owner or missing host");
+        RouteReason why = RouteReason.from(inherited, false, Rules.ALL, sub);
+        check(why.reason == R.string.why_exception && host.equals(why.site), "explain inherited exception");
+        Set<String> torSites = new HashSet<>(state.domains);
+        torSites.add("sub." + host);
+        Rules.RoutingState nested = new Rules.RoutingState(state.apps, torSites, state.countries, direct);
+        Rules.Route inside = nested.route(Rules.ALL, sub, false, "NL");
+        check(inside.tor && inside.country == null && ("sub." + host).equals(inside.site)
+                && !nested.route(Rules.ALL, "other." + host, false, "NL").tor,
+                "more specific Tor rule overrides only its branch of a direct exception");
+        check(RuleBatch.REMOVE.edit(rules, direct, false, null).equals(state), "remove exception");
         SettingsBackup data = new SettingsBackup(state.apps, state.domains, null, false, state.countries, direct);
-        check(SettingsBackup.parse(data.encode(false)).directSites.equals(direct), "backup keeps exact exceptions");
+        SettingsBackup restored = SettingsBackup.parse(data.encode(false));
+        check(restored.directSites.equals(direct) && !new Rules.RoutingState(restored.apps, restored.sites,
+                restored.exitCountries, restored.directSites).route(Rules.ALL, sub, false, "NL").tor,
+                "stored exceptions cover subdomains after restore");
         String saved = new String(data.encode(false), StandardCharsets.UTF_8);
         rejected(() -> SettingsBackup.decode(saved.replace(host, "service.onion")), "onion bypass rejected");
         rejected(() -> SettingsBackup.decode(saved.replace(host, "example.org")), "conflicting backup rejected");
@@ -296,8 +319,12 @@ public final class DeviceTests {
                 + "{\"tag_name\":\"v1.2.3\",\"body\":\"installed\"}]";
         ReleaseCheck next = ReleaseCheck.latest(feed, "1.2.3", false);
         check(next.newer && next.apkSize == 7 && next.notes.equals("new")
-                && ReleaseCheck.notesFor(feed, "1.2.3").equals("installed")
-                && ReleaseCheck.notesFor(feed, "1.2.2").isEmpty(), "tag-specific release notes");
+                && ReleaseCheck.notesFor(feed, "1.2.3", 22).equals("installed")
+                && ReleaseCheck.notesFor(feed, "1.2.2", 21).isEmpty(), "tag-specific release notes");
+        String oldBuild = feed.replace("new", "APK из комплекта сборки 23.");
+        check(ReleaseCheck.installedNotes(oldBuild, "1.2.4", 24, false).isEmpty()
+                && !ReleaseCheck.installedNotes(oldBuild, "1.2.4", 23, false).isEmpty()
+                && !ReleaseCheck.latest(oldBuild, "1.2.4", false).newer, "same tag, different build notes");
         check(ReleaseCheck.latest(feed.replace("Veil-", "Other-"), "1.2.3", false).apkName == null,
                 "reject unrelated APK");
         String redirect = "HTTP/1.1 302 Found\r\nLocation: https://release-assets.githubusercontent.com/a\r\n\r\n";
@@ -331,11 +358,12 @@ public final class DeviceTests {
         Rules.ExitCountries countries = new Rules.ExitCountries(Collections.singletonMap("com.example", "NL"),
                 Collections.singletonMap("example.org", "DE"));
         check("DE".equals(countries.resolve("example.org", "com.example")), "site country takes priority");
-        check("NL".equals(countries.resolve("docs.example.org", "com.example")), "auto site inherits app country");
+        check(countries.resolve("docs.example.org", "com.example") == null
+                && "NL".equals(countries.resolve(null, "com.example")), "only unmatched sites use app country");
         Rules.RoutingState snapshot = new Rules.RoutingState(Collections.singletonMap("com.example", Rules.ALL),
                 domains, countries);
         check(snapshot.appModes(Collections.singleton("com.example")).get("com.example") == Rules.ALL,
-                "site rules do not override a full-app rule");
+                "full-app capture still includes sites without rules");
         check(snapshot.appModes(Collections.singleton("com.browser")).get("com.browser") == Rules.DOMAINS,
                 "site-only browser rule");
         check(!snapshot.equals(new Rules.RoutingState(snapshot.apps, domains,

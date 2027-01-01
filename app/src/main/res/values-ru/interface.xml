@@ -56,8 +56,9 @@
     <string name="licenses_failed">Не удалось открыть лицензии. Попробуй ещё раз.</string>
     <string name="legal_back">Назад</string>
     <string name="direct_site">Напрямую, без Tor</string>
-    <string name="direct_hint">Только точное имя сайта обходит Tor. На поддомены исключение не действует. Сайт увидит твой IP, а запрос DNS пройдёт через обычную сеть.</string>
-    <string name="why_exception">Для %1$s задано точное исключение. Соединение идёт напрямую.</string>
+    <string name="direct_hint">Домен и его поддомены будут открываться напрямую, если нет более точного правила. Сайт увидит твой IP, а DNS-запрос пройдёт через обычную сеть.</string>
+    <string name="why_exception">Для %1$s и его поддоменов задано прямое подключение.</string>
+    <string name="why_site_auto">Для сайта выбрано «Авто». Страна приложения не применяется.</string>
     <string name="fastest_exit">Авто · минимальная задержка у страны %1$s</string>
     <string name="auto_help">В режиме «Авто» сначала выбирает Tor. После проверки всех стран используется страна с наименьшей задержкой.</string>
     <string name="download_update">Скачать обновление · %1$s</string>

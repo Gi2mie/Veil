@@ -124,7 +124,7 @@
     <string name="bridge_orbot">Orbot · Local SOCKS5</string>
     <string name="country_picker_help">A fixed exit country requires built-in Tor. If no matching exit is available, the connection will stop.</string>
     <string name="country_app_help">The site rule takes priority.</string>
-    <string name="country_site_help">In Auto mode, the app rule applies if one is set.</string>
+    <string name="country_site_help">The site rule takes priority over the app’s exit country even in Auto mode.</string>
     <string name="country_search">Country name or code</string>
     <string name="unknown_exit_country">Unknown exit country</string>
     <string name="exit_rule_required">Add a Tor rule first</string>

@@ -628,9 +628,7 @@ public final class MainActivity extends Activity {
             available.addAll(installedApps);
             available.sort(Comparator.comparing(a -> !enabled.contains(a.packageName)));
         } else {
-            TreeSet<String> allSites = new TreeSet<>(before.domains);
-            allSites.addAll(before.directSites);
-            for (String site : allSites) {
+            for (String site : new TreeSet<>(before.allSites)) {
                 available.add(new InstalledApp(site, IDN.toUnicode(site), null));
                 enabled.add(site);
             }
@@ -1243,14 +1241,14 @@ public final class MainActivity extends Activity {
         latencyLabels.clear();
         siteConnections.clear();
         body.removeAllViews();
-        TreeSet<String> domains = rules.domains();
-        listedDomains = new HashSet<>(domains);
-        listedDirect = rules.directSites();
-        domains.addAll(listedDirect);
+        Rules.RoutingState state = rules.routingState();
+        listedDomains = state.allSites;
+        listedDirect = state.directSites;
+        TreeSet<String> domains = new TreeSet<>(listedDomains);
         String query = siteFilter.trim().toLowerCase(Locale.ROOT);
         boolean running = Traffic.running;
         boolean ready = torReady();
-        Rules.ExitCountries countries = rules.exitCountries();
+        Rules.ExitCountries countries = state.countries;
         for (String domain : domains) {
             if (!domain.contains(query) && !IDN.toUnicode(domain).toLowerCase(Locale.ROOT).contains(query)) continue;
             if (body.getChildCount() >= visibleSites) {
@@ -1337,7 +1335,7 @@ public final class MainActivity extends Activity {
         if (siteConnections.isEmpty()) return;
         Map<String, Traffic.Entry> latest = new HashMap<>();
         for (Traffic.Entry entry : Traffic.latest()) {
-            String domain = listedDirect.contains(entry.host) ? entry.host : Rules.matchingDomain(listedDomains, entry.host);
+            String domain = Rules.matchingDomain(listedDomains, entry.host);
             if (domain != null) latest.putIfAbsent(domain, entry);
         }
         siteConnections.forEach((domain, view) -> {
@@ -1563,7 +1561,7 @@ public final class MainActivity extends Activity {
         }
         sheet.addAction(R.string.close, false, sheet::dismiss);
         String domain = Rules.parseDomain(entry.host);
-        if (domain != null && !rules.directSites().contains(domain) && Rules.matchingDomain(rules.domains(), domain) == null) {
+        if (domain != null && !rules.routingState().allSites.contains(domain)) {
             sheet.addAction(R.string.add_site, true, () -> {
                 sheet.dismiss();
                 rules.addDomain(domain);
@@ -1854,9 +1852,8 @@ public final class MainActivity extends Activity {
             List<Traffic.Latency> latencies = ready ? Traffic.latestLatencies() : Collections.emptyList();
             Map<String, Long> times = new HashMap<>();
             for (Traffic.Latency sample : latencies) {
-                if (listedDirect.contains(sample.host)) continue;
                 String domain = Rules.matchingDomain(listedDomains, sample.host);
-                if (domain != null) times.putIfAbsent(domain, sample.millis);
+                if (domain != null && !listedDirect.contains(domain)) times.putIfAbsent(domain, sample.millis);
             }
             latencyLabels.forEach((target, label) -> setText(label, times.containsKey(target)
                     ? getString(R.string.tcp_latency, times.get(target)) : getString(R.string.country_latency_unknown)));
@@ -2420,13 +2417,14 @@ public final class MainActivity extends Activity {
         }
         if (result != null) releaseCallbacks.add(result);
         checkingRelease = true;
-        String version = ReleaseCheck.installed(this).versionName;
+        android.content.pm.PackageInfo installed = ReleaseCheck.installed(this);
+        String version = installed.versionName;
         boolean tests = getPackageName().endsWith(".test") || getPackageName().endsWith(".qa");
         new Thread(() -> {
             try {
                 String response = ReleaseCheck.releases(viaTor);
                 ReleaseCheck latest = ReleaseCheck.latest(response, version, tests);
-                String notes = ReleaseCheck.installedNotes(response, version, viaTor);
+                String notes = ReleaseCheck.installedNotes(response, version, installed.getLongVersionCode(), viaTor);
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
                     installedNotes = notes;

@@ -77,8 +77,24 @@ final class Rules {
         String forSite(String matchedDomain) { return sites.get(matchedDomain); }
 
         String resolve(String matchedDomain, String packageName) {
-            String site = forSite(matchedDomain);
-            return site != null ? site : forApp(packageName);
+            return resolveForScope(matchedDomain, forApp(packageName));
+        }
+
+        String resolveForScope(String matchedDomain, String appCountry) {
+            // A matched rule with no country explicitly selects Auto.
+            return matchedDomain == null ? appCountry : forSite(matchedDomain);
+        }
+    }
+
+    static final class Route {
+        final String site;
+        final boolean tor;
+        final String country;
+
+        Route(String site, boolean tor, String country) {
+            this.site = site;
+            this.tor = tor;
+            this.country = country;
         }
     }
 
@@ -86,6 +102,7 @@ final class Rules {
         final Map<String, Integer> apps;
         final Set<String> domains;
         final Set<String> directSites;
+        final Set<String> allSites;
         final ExitCountries countries;
 
         RoutingState(Map<String, Integer> apps, Set<String> domains, ExitCountries countries) {
@@ -96,12 +113,25 @@ final class Rules {
             this.directSites = Collections.unmodifiableSet(new HashSet<>(directSites));
             this.apps = Collections.unmodifiableMap(new LinkedHashMap<>(apps));
             this.domains = Collections.unmodifiableSet(new HashSet<>(domains));
+            Set<String> combined = new HashSet<>(domains);
+            combined.addAll(directSites);
+            this.allSites = Collections.unmodifiableSet(combined);
             this.countries = countries;
         }
 
-        boolean useTor(int mode, String host, String site, boolean unknown) {
-            if (unknown || host.isEmpty() || host.endsWith(".onion")) return true;
-            return !directSites.contains(host) && (mode == ALL || site != null);
+        String matchSite(String host, boolean unknown) {
+            // Compare both kinds of rules in a single, most-specific-first search.
+            // Never allow a direct exception for an unidentifiable app or onion service.
+            return matchingDomain(unknown || host.endsWith(".onion") ? domains : allSites, host);
+        }
+
+        Route route(int mode, String host, boolean unknown, String appCountry) {
+            String site = matchSite(host, unknown);
+            boolean onion = host.endsWith(".onion");
+            boolean tor = unknown || host.isEmpty() || onion
+                    || (site == null ? mode == ALL : domains.contains(site));
+            String country = tor && !onion ? countries.resolveForScope(site, appCountry) : null;
+            return new Route(site, tor, country);
         }
 
         Map<String, Integer> appModes(Set<String> browsers) {

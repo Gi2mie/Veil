@@ -56,8 +56,9 @@
     <string name="licenses_failed">Could not open licenses. Please try again.</string>
     <string name="legal_back">Back</string>
     <string name="direct_site">Connect directly without Tor</string>
-    <string name="direct_hint">Only the exact domain bypasses Tor. Subdomains follow their own rules. The site sees your IP and DNS uses the underlying network.</string>
-    <string name="why_exception">Direct connection to %1$s by exact domain exception.</string>
+    <string name="direct_hint">This domain and its subdomains bypass Tor unless a more specific rule applies. The site sees your IP and DNS uses the underlying network.</string>
+    <string name="why_exception">Direct connection by the rule for %1$s and its subdomains.</string>
+    <string name="why_site_auto">This site uses Auto and ignores the app’s exit country.</string>
     <string name="fastest_exit">Auto · %1$s had the lowest latency</string>
     <string name="auto_help">Auto uses Tor defaults until all exit countries have been tested, then prefers the fastest responding country.</string>
     <string name="download_update">Download update · %1$s</string>

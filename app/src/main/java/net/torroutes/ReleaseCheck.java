@@ -28,6 +28,8 @@ final class ReleaseCheck {
     static final String PAGE = "https://github.com/Gi2mie/Veil/releases";
     private static final String PATH = "/repos/Gi2mie/Veil/releases?per_page=20";
     private static final int MAX_BYTES = 768 * 1024;
+    // One GitHub tag can cover several builds. Prefer the bundled notes for a different build.
+    private static final Pattern NOTES_BUILD = Pattern.compile("из комплекта сборки\\s+(\\d+)\\.");
     private static final Pattern TAG = Pattern.compile("(?i)^v?([0-9]{1,6})\\.([0-9]{1,6})(?:\\.([0-9]{1,6}))?(?:-test(?:[.-]?[0-9]{1,5})?)?$");
 
     static final class Limited extends IOException {}
@@ -62,19 +64,23 @@ final class ReleaseCheck {
         digest = selected == null || selected.isNull("digest") ? "" : selected.optString("digest");
     }
 
-    static String notesFor(String json, String version) throws JSONException {
+    static String notesFor(String json, String version, long build) throws JSONException {
         JSONArray releases = new JSONArray(json);
         for (int i = 0; i < releases.length(); i++) {
             JSONObject entry = releases.optJSONObject(i);
             if (entry == null || entry.optBoolean("draft") || entry.isNull("body")) continue;
             String tag = entry.optString("tag_name");
-            if (tag.equals(version) || tag.equals("v" + version)) return entry.optString("body").trim();
+            if (tag.equals(version) || tag.equals("v" + version)) {
+                String body = entry.optString("body").trim();
+                Matcher marker = NOTES_BUILD.matcher(body);
+                return marker.find() && !Long.toString(build).equals(marker.group(1)) ? "" : body;
+            }
         }
         return "";
     }
 
-    static String installedNotes(String json, String version, boolean viaTor) throws JSONException {
-        String notes = notesFor(json, version);
+    static String installedNotes(String json, String version, long build, boolean viaTor) throws JSONException {
+        String notes = notesFor(json, version, build);
         if (!notes.isEmpty() || new JSONArray(json).length() < 20 || number(version) < 0) return notes;
         // Older installations can be outside the first page of releases.
         for (String tag : new String[]{version, "v" + version}) {
@@ -82,7 +88,7 @@ final class ReleaseCheck {
             try {
                 get(URI.create("https://" + HOST + "/repos/Gi2mie/Veil/releases/tags/" + tag),
                         viaTor, out, MAX_BYTES, false);
-                return notesFor("[" + out.toString("UTF-8") + "]", version);
+                return notesFor("[" + out.toString("UTF-8") + "]", version, build);
             } catch (Limited limited) {
                 break;
             } catch (IOException | JSONException ignored) {}

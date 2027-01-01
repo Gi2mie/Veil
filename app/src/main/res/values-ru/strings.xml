@@ -121,7 +121,7 @@
     <string name="bridge_orbot">Orbot · локальный SOCKS5</string>
     <string name="country_picker_help">Фиксированная страна доступна во встроенном Tor. Если подходящий выход недоступен, соединение остановится.</string>
     <string name="country_app_help">Правило сайта имеет приоритет.</string>
-    <string name="country_site_help">В режиме «Авто» действует правило приложения, если оно задано.</string>
+    <string name="country_site_help">Правило сайта имеет приоритет над страной приложения даже в режиме «Авто».</string>
     <string name="country_search">Название или код страны</string>
     <string name="unknown_exit_country">Неизвестная страна выхода</string>
     <string name="exit_rule_required">Сначала добавь правило для Tor</string>

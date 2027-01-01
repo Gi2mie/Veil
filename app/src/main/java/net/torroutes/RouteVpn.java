@@ -1196,17 +1196,16 @@ public final class RouteVpn extends VpnService {
                 if (!host.isEmpty() && (host.length() > 253 || !host.matches("[a-z0-9.-]+"))) return;
                 Scope scope = connectionScope(source, sourcePort, destination, port);
                 String name = host.isEmpty() ? fields[2] : host;
-                String site = Rules.matchingDomain(domains, host);
-                boolean useTor = routing.useTor(scope.mode, host, site, scope == unknown);
-                route = useTor ? "Tor" : "Напрямую";
+                Rules.Route decision = routing.route(scope.mode, host, scope == unknown, scope.country);
+                route = decision.tor ? "Tor" : "Напрямую";
                 client.setSoTimeout(0);
                 if (!scope.streams.tryAcquire()) {
                     Diagnostics.event(route, "Достигнут лимит TCP-соединений");
                     return;
                 }
                 try {
-                    if (useTor) {
-                        throughTor(client, scope, site, name, fields[2], host, port);
+                    if (decision.tor) {
+                        throughTor(client, scope, decision, name, fields[2], host, port);
                     } else {
                         direct(client, scope, name, port);
                     }
@@ -1265,7 +1264,7 @@ public final class RouteVpn extends VpnService {
         }
 
         private boolean matchesRoute(String selected, boolean app, String owner, String host) {
-            return app ? Rules.ownsApp(owner, selected) : selected.equals(Rules.matchingDomain(domains, host));
+            return app ? Rules.ownsApp(owner, selected) : selected.equals(routing.matchSite(host, unknown.key.equals(owner)));
         }
 
         private Rotation currentRotation(Scope scope, String name) {
@@ -1274,7 +1273,7 @@ public final class RouteVpn extends VpnService {
                 Rotation candidate = appRotations.get(packageName);
                 if (candidate != null && (latest == null || latest.number < candidate.number)) latest = candidate;
             }
-            Rotation site = siteRotations.get(Rules.matchingDomain(domains, name));
+            Rotation site = siteRotations.get(routing.matchSite(name, scope == unknown));
             if (site != null && (latest == null || latest.number < site.number)) latest = site;
             return latest;
         }
@@ -1282,9 +1281,9 @@ public final class RouteVpn extends VpnService {
         private void record(Scope scope, String name, boolean viaTor, String country,
                             String exitIp, String message, RouteProblem problem) {
             if (Traffic.privateMode || closed) return;
-            String site = !viaTor && routing.directSites.contains(name) ? name : Rules.matchingDomain(domains, name);
-            RouteReason why = RouteReason.from(viaTor, scope == unknown, scope.mode, name, site,
-                    scope.country, exitCountries.forSite(site));
+            String host = InetAddresses.isNumericAddress(name) ? "" : name;
+            Rules.Route decision = routing.route(scope.mode, host, scope == unknown, scope.country);
+            RouteReason why = RouteReason.from(decision, scope == unknown, scope.mode, name);
             Traffic.put(new Traffic.Entry(scope.key, scope.label, name, viaTor, country, exitIp, message, problem, why));
         }
 
@@ -1305,24 +1304,24 @@ public final class RouteVpn extends VpnService {
             };
         }
 
-        private void throughTor(LocalSocket client, Scope scope, String site, String name,
+        private void throughTor(LocalSocket client, Scope scope, Rules.Route decision, String name,
                                 String ip, String host, int port)
                 throws IOException {
             if (!networkUp || networkChanging) {
                 Diagnostics.event("Tor", "TCP закрыт во время смены сети");
                 return;
             }
+            String site = decision.site;
             if (!host.endsWith(".onion")) {
-                String country = exitCountries.forSite(site);
+                String country = decision.country;
                 if (host.isEmpty() && hasSiteCountry) {
                     reportUncertainCountry(scope, name, "Домен неизвестен · правило страны не проверено");
                     return;
                 }
-                if (country == null && (scope == unknown && hasAppCountry || CONFLICTING_COUNTRIES.equals(scope.country))) {
+                if (site == null && (scope == unknown && hasAppCountry || CONFLICTING_COUNTRIES.equals(country))) {
                     reportUncertainCountry(scope, name, "Не удалось однозначно определить страну для приложения");
                     return;
                 }
-                if (country == null) country = scope.country;
                 if (country != null) {
                     throughCountryTor(client, scope, name, ip, host, port, country);
                     return;

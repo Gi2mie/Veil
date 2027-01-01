@@ -56,8 +56,9 @@
     <string name="licenses_failed">ライセンスを開けませんでした。もう一度お試しください。</string>
     <string name="legal_back">戻る</string>
     <string name="direct_site">Tor を使わずに直接接続</string>
-    <string name="direct_hint">指定したドメインだけが対象です。サブドメインには適用されません。サイトに IP が伝わり、通常の回線で DNS を解決します。</string>
-    <string name="why_exception">%1$s は例外に指定されているため直接接続します。</string>
+    <string name="direct_hint">より具体的なルールがない限り、このドメインとそのサブドメインに直接接続します。サイトに IP が伝わり、通常の回線で DNS を解決します。</string>
+    <string name="why_exception">%1$s とそのサブドメインに直接接続するルールが適用されました。</string>
+    <string name="why_site_auto">サイトの設定は「自動」です。アプリの出口国は適用されません。</string>
     <string name="fastest_exit">自動 · 最低遅延の国は %1$s</string>
     <string name="auto_help">自動では全出口国の測定が終わるまで Tor に任せ、その後は最も遅延の低い国を優先します。</string>
     <string name="download_update">更新をダウンロード · %1$s</string>

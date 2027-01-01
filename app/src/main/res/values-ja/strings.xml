@@ -121,7 +121,7 @@
     <string name="bridge_orbot">Orbot · ローカル SOCKS5</string>
     <string name="country_picker_help">出口の国・地域の固定には内蔵 Tor が必要です。該当する出口がなければ、接続は停止します。</string>
     <string name="country_app_help">サイトのルールが優先されます。</string>
-    <string name="country_site_help">「自動」では、設定済みのアプリルールが適用されます。</string>
+    <string name="country_site_help">「自動」でも、サイトのルールがアプリの出口国より優先されます。</string>
     <string name="country_search">国・地域名またはコード</string>
     <string name="unknown_exit_country">出口ノードの国・地域が不明です</string>
     <string name="exit_rule_required">先に Tor ルールを追加してください</string>

@@ -15,18 +15,19 @@ final class RouteReason {
         this.siteCountry = siteCountry;
     }
 
-    static RouteReason from(boolean tor, boolean unknown, int mode, String host, String site,
-                            String appCode, String siteCode) {
-        if (!tor) return new RouteReason(site == null ? R.string.why_direct : R.string.why_exception, site, null, false);
+    static RouteReason from(Rules.Route route, boolean unknown, int mode, String host) {
+        String site = route.site;
+        if (!route.tor) return new RouteReason(site == null ? R.string.why_direct : R.string.why_exception, site, null, false);
         if (host.endsWith(".onion")) return new RouteReason(R.string.why_onion, null, null, false);
-        int reason = unknown ? R.string.why_unknown : mode == Rules.ALL ? R.string.why_all
-                : site != null ? R.string.why_site : R.string.why_ip;
-        return new RouteReason(reason, site, Rules.countryCode(siteCode != null ? siteCode : appCode),
-                siteCode != null);
+        int reason = unknown ? R.string.why_unknown : site != null ? R.string.why_site
+                : mode == Rules.ALL ? R.string.why_all : R.string.why_ip;
+        return new RouteReason(reason, site, Rules.countryCode(route.country), site != null);
     }
 
     String describe(Context context) {
-        String text = reason == R.string.why_site || reason == R.string.why_exception ? context.getString(reason, site) : context.getString(reason);
+        String text = reason == R.string.why_site || reason == R.string.why_exception
+                ? context.getString(reason, site) : context.getString(reason);
+        if (reason == R.string.why_site && country == null) text += " " + context.getString(R.string.why_site_auto);
         if (country != null) {
             String label = ExitCountryPicker.label(context, country);
             text += " " + (siteCountry ? context.getString(R.string.why_site_country, site, label)
